@@ -1,0 +1,25 @@
+# Godot 4: editor/import cache, regenerated on open. Keep *.import files tracked.
+.godot/
+*.translation
+export_credentials.cfg
+
+# Build output
+*.apk
+*.aab
+*.idsig
+build/
+export/
+
+# Signing material: generate it locally, never commit it (see signing/README.md)
+*.jks
+*.keystore
+
+# Screenshots/recordings produced by tests
+tests/shots/
+
+# OS and editors
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/

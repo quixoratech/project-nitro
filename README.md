@@ -1,36 +1,130 @@
-# Project Nitro: Beyond the Terrain (first playable core)
-## Run on your phone
-Godot 4.8 editor app > Import > ProjectNitro.zip > pick an empty folder > press Play.
+# Project Nitro: Beyond the Terrain
+
+A small offline arcade rally game for Android, written in GDScript for Godot 4 with the
+Compatibility renderer. Procedural terrain, seven modes, three cars, no imported
+textures or models, no plugins and no network access: the whole game is about 2,000
+lines of GDScript plus procedurally generated meshes and audio.
+
+* [Run it](#run-it) · [Play](#play) · [Tests](#tests) · [Android build](#android-build) ·
+  [When it breaks](#when-it-breaks) · [Layout](#project-layout) · [Docs](#documentation)
+
+## Run it
+
+Requires the Godot 4 editor (the project declares 4.8 features; use a build that
+matches your export templates).
+
+**Desktop / editor:** open this folder as a project and press F5. The boot screen
+appears first; pick **Start game**.
+
+**Phone:** copy the project to the device, open it in the Godot editor app, press Play.
+Or install the exported APK (below).
+
+**Controls** (keyboard, and the same actions on the on-screen buttons, which also
+respond to a mouse click because touch-from-mouse emulation is enabled):
+
+| Action | Key | Button |
+|---|---|---|
+| Accelerate | Up arrow | GAS |
+| Brake / reverse | Down arrow | BRAKE |
+| Steer | Left / Right arrow | LEFT / RIGHT |
+| Nitro | Shift | NITRO |
+| Drift | Space | DRIFT |
+| Reset the car | R | RESET |
+
+The actions are declared in **Project Settings → Input Map**, so they can be rebound or
+mapped to a gamepad without touching code. `main.gd` only supplies the default keys
+when an action has no events yet.
+
 ## Play
-Touch buttons; keyboard: arrows, Shift nitro, Space drift, R reset. Win credits to buy the Rally and Sports cars.
-## Android APK (untested)
-Install export templates, then Project > Export > Android.
-## Graphics
-Low: 60% scale, 30 FPS cap. Medium: 80%, 45. High: 100%, 60, shadows and glow. Low is picked under 5 GB RAM.
-## Added in Phase 2
-Circuit, time trial, drift and exploration (20 orbs) modes; rain and fog; water crossing; road markings; paint and three upgrades per car; synthesized sound and music with volume sliders; minimap; collision sparks and camera shake.
-## Remaining from the spec
-Cave network, bridges, shortcuts, extra routes, abandoned structures, checkpoint-race and off-road modes, missions, smarter AI (no overtaking or avoidance), cinematic menu and world map screens, day/night, heat haze, reflections, LOD, streamed chunk loading, object pooling beyond fixed particle emitters, export preset.
-## Added in Phase 4
-Day, sunset and night with headlights; three rival levels with lanes, avoidance and nitro on Hard; checkpoint rush mode; start gantry, two jump ramps, desert ruins, radio mast and windmill. Automatic safe mode removed.
-Still missing: cave network, bridges, shortcuts, world map screen, missions, LOD, streamed loading, reflections, export preset.
-## Added in Phase 5
-Two cross-country roads with a bridge and a cave, four landmarks to discover in Exploration (200 credits each), and a world map with region starts.
-Still missing: missions beyond discovery, LOD, streamed loading, reflections, export preset.
-## Added in Phase 6
-Distant terrain uses a low-detail mesh; Low lowers resolution further if FPS stays under 25; FPS readout; countdown with beeps; clearer results.
-## Added in Phase 7
-Driver profile with stats and 8 achievements; car damage (below 40% the car smokes and loses power; a new race repairs it); steering sensitivity.
-## Added in Phase 8
-Off-road challenge (10 flags off the road, 75 s, 300 credits) and Delivery run (4 landmarks in order, 450 credits).
-## Added in Phase 10
-Time trial shows a ghost of your best run. The race pauses if the app loses focus; tap Pause to resume.
-## Final build
-### Install the APK
-Open ProjectNitro.apk on the phone and allow installs from that source. Android 7.0 or newer. It keeps its own save, separate from the editor.
-### Rebuild
-export_presets.cfg is included. Sign with signing/key.jks (alias nitro, password android) so an update installs over this APK.
-### Not built
-Streamed map loading, reflections, heat haze, cinematic menu scenes, obstacle avoidance beyond other cars, Terrain3D, Effekseer and voxel plugins.
-## Version 1.2 graphics
-Procedural noise terrain; normal maps (ground, road, rocks); roughness variation (paint, rust); ambient occlusion baked into vertex colours and a contact shadow (SSAO is not available); sun shadows (Medium, High); backlit flags; mirrored-camera water reflection (High); water caustics; rim light on paint; height fog (volumetric fog is not available); glow (Medium, High); ACES tone mapping.
+
+Win credits, then buy the Rally car (500) and the Sports car (1200). Three upgrades per
+car (engine, tyres, nitro) and five paint colours live in the garage.
+
+**Modes:** circuit race (4 cars), time trial (with a ghost of your best run),
+drift challenge, exploration (20 orbs and 4 landmarks), checkpoint rush, off-road
+challenge and delivery run. **Weather:** clear, rain, fog. **Time of day:** day, sunset,
+night (with headlights). **Rivals:** easy, normal, hard (hard rivals use nitro and
+overtake). **Graphics:** Low / Medium / High — Low is picked automatically under 5 GB of
+RAM and drops the 3D resolution further if the frame rate stays under 25.
+
+## Tests
+
+```sh
+GODOT=/path/to/godot ./tests/run_all.sh
+```
+
+Each script in `tests/` is a headless `SceneTree` and returns a non-zero exit code when
+an assertion fails. `tests/save.gd` and `tests/selftest.gd` are the ones with real
+assertions; the rest are diagnostics that print numbers for a human to read. See
+[TESTING.md](TESTING.md) for what is covered and what is not, and note that the tests
+use the same `user://` folder as the game — they keep one backup of your profile as
+`user://save.before-tests.json`.
+
+## Android build
+
+`export_presets.cfg` holds the Android preset (arm64 + armv7, package
+`org.projectnitro.game`). It deliberately contains no keystore or password:
+
+```sh
+godot --headless --path . --export-release "Android" ProjectNitro.apk
+```
+
+Signing is explained in [signing/README.md](signing/README.md). Read that file before
+publishing anything: the release key that used to be committed here is compromised and
+must not be reused.
+
+## When it breaks
+
+The boot screen is the diagnostic surface, because a phone gives you nothing else:
+
+* **Last step reached** — the game writes its startup stage to `user://stage.txt`, so a
+  crash before the menu tells you which step died.
+* **Start in Safe mode** — low quality, no sound, no decorations, no weather. Rules out
+  the renderer and the audio synthesis.
+* **Erase save data** — removes the profile and the ghost. Use this when the game will
+  not start because of a damaged save; a phone has no file manager to do it by hand.
+* **Menu → Reset profile** does the same from inside the game (it asks twice).
+
+Save files, all in `user://` (`/data/data/org.projectnitro.game/files` on Android):
+
+| File | Contents |
+|---|---|
+| `save.json` | profile: credits, cars, upgrades, records, settings |
+| `save.bak` | previous good save, used automatically if `save.json` is unreadable |
+| `ghost.dat` | best time-trial run for the ghost |
+| `stage.txt` | last startup step reached |
+| `safe.txt` | `1` when the boot screen chose safe mode |
+| `sfx_cache/` | generated audio, so only the first launch pays for it |
+
+Saves are written to a temporary file and renamed into place, and every value is
+validated and clamped on load, so a torn or hand-edited save cannot stop the game from
+starting.
+
+## Project layout
+
+| File | Role |
+|---|---|
+| `boot.gd` / `boot.tscn` | main scene: start, safe mode, erase save |
+| `main.gd` | game state, menu and HUD, modes, race logic, save/load |
+| `car.gd` | `VehicleBody3D` car, physics, AI driver, car stats |
+| `world.gd` | procedural terrain chunks and LOD, props, collision |
+| `scenery.gd`, `decor.gd`, `routes.gd`, `extras.gd` | landmarks, water and flags, cross-country roads, road mesh/particles/orbs |
+| `look.gd` | all procedural meshes, materials and shaders |
+| `sound.gd` | synthesised effects and music, bus volumes |
+| `minimap.gd` | minimap and world-map drawing |
+| `tests/` | headless tests, skipped at export |
+
+## Documentation
+
+* [CHANGELOG.md](CHANGELOG.md) — what each development phase added
+* [TESTING.md](TESTING.md) — how to run the tests and what they do and do not cover
+* [TEST_REPORT.md](TEST_REPORT.md) — historical log of manual verification runs
+* [DEPENDENCIES.md](DEPENDENCIES.md) — engine, plugins and their licenses
+* [MOBILE_OPTIMIZATION.md](MOBILE_OPTIMIZATION.md) — what keeps it fast on a 3 GB phone
+* [signing/README.md](signing/README.md) — release keystore handling
+
+## License
+
+No license has been chosen yet, which means all rights are reserved by default. Add one
+(MIT or Apache-2.0 would match the dependencies) before publishing or accepting
+contributions.

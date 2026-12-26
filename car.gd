@@ -22,6 +22,14 @@ var wet := 1.0
 var drain := 0.35
 var wheels: Array[VehicleWheel3D] = []
 var dust := CPUParticles3D.new()
+# Tyres and spokes share one material across every car: 16 near-identical materials
+# per car were being created and thrown away for no visual difference.
+static var shared_mats := {}
+
+static func shared_mat(c: Color, metal := 0.0, rough := 0.9) -> StandardMaterial3D:
+	var key := "%s|%s|%s" % [c.to_html(), metal, rough]
+	if not shared_mats.has(key): shared_mats[key] = Look.std(c, metal, rough)
+	return shared_mats[key]
 
 func part(mesh: Mesh, pos: Vector3, c: Color, parent: Node3D = self, glow := false) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -106,12 +114,12 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 		tyre.outer_radius = 0.43
 		tyre.rings = 16
 		tyre.ring_segments = 8
-		part(tyre, Vector3.ZERO, Color.WHITE, wh).material_override = Look.std(Color(0.012, 0.012, 0.014), 0.0, 0.85)
+		part(tyre, Vector3.ZERO, Color.WHITE, wh).material_override = shared_mat(Color(0.012, 0.012, 0.014), 0.0, 0.85)
 		wh.get_child(0).rotation.z = PI / 2
 		for spin in 3:
 			var spoke := part(box(Vector3(0.22, 0.52, 0.09)), Vector3.ZERO, Color.WHITE, wh)
 			spoke.rotation.x = spin * PI / 3.0
-			spoke.material_override = Look.std(Color(0.8, 0.82, 0.85), 1.0, 0.18)
+			spoke.material_override = shared_mat(Color(0.8, 0.82, 0.85), 1.0, 0.18)
 		add_child(wh)
 		wheels.append(wh)
 	var puff := QuadMesh.new()
@@ -152,10 +160,16 @@ func _physics_process(dt: float) -> void:
 		var a := atan2(pos.z, pos.x) + 0.11
 		var l := to_local(world.track_point(a) + Vector3(cos(a), 0, sin(a)) * lane)
 		turn = clampf(atan2(l.x, l.z) * 2.5, -1.0, 1.0)
-		for other in get_parent().cars:
-			var rel := to_local(other.global_position)
-			if other != self and rel.z > 0.0 and rel.z < 14.0 and absf(rel.x) < 2.8:
-				turn = clampf(turn - (0.45 if rel.x >= 0.0 else -0.45), -1.0, 1.0)
+		# Reach the field through the parent instead of assuming it exists, so a car
+		# outside the race scene cannot crash the AI.
+		var parent := get_parent()
+		var field = parent.get("cars") if parent != null else null
+		if field is Array:
+			for other in field:
+				if other == self or not is_instance_valid(other): continue
+				var rel := to_local(other.global_position)
+				if rel.z > 0.0 and rel.z < 14.0 and absf(rel.x) < 2.8:
+					turn = clampf(turn - (0.45 if rel.x >= 0.0 else -0.45), -1.0, 1.0)
 		gas = skill if absf(turn) < 0.6 or v < 16.0 else 0.0
 		boost = bold and absf(turn) < 0.12 and nitro > 0.4
 	else:
@@ -167,7 +181,11 @@ func _physics_process(dt: float) -> void:
 	var road: bool = world.road_dist(pos) < world.ROAD
 	var grip: float = cfg.grip * (1.0 if road else cfg.off * world.region_grip(pos))
 	grip *= wet
-	impact = maxf(0.0, (linear_velocity - last_v).length() - 3.0)
+	# Only horizontal speed loss counts as an impact. Landings off the jump ramps and
+	# suspension travel are vertical, and they were costing a third of the car's health.
+	var dv: Vector3 = linear_velocity - last_v
+	dv.y = 0.0
+	impact = maxf(0.0, dv.length() - 3.0)
 	last_v = linear_velocity
 	slip = absf(linear_velocity.dot(global_basis.x))
 	if drift and v > 8.0: apply_torque(global_basis.y * turn * mass * 2.5)

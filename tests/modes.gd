@@ -1,12 +1,13 @@
 extends SceneTree
+const UserData := preload("res://tests/_userdata.gd")
 var m
 var f := 0
 func _initialize() -> void:
-	DirAccess.remove_absolute("user://save.json")
+	UserData.wipe()
 	m = load("res://main.tscn").instantiate()
 	root.add_child(m)
 func shot(n: String) -> void:
-	if DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png("/home/claude/%s.png" % n)
+	if DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png(UserData.shots() + "%s.png" % n)
 func _physics_process(_d: float) -> bool:
 	f += 1
 	RenderingServer.render_loop_enabled = (f > 20 and f <= 30) or (f > 40 and (f - 40) % 420 > 400 and (f - 40) % 420 <= 410)

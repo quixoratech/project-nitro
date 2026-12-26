@@ -1,8 +1,9 @@
 extends SceneTree
+const UserData := preload("res://tests/_userdata.gd")
 var m
 var f := 0
 func _initialize() -> void:
-	DirAccess.remove_absolute("user://save.json")
+	UserData.wipe()
 	DirAccess.remove_absolute("user://safe.txt")
 	m = load("res://main.tscn").instantiate()
 	root.add_child(m)
@@ -22,5 +23,5 @@ func _process(_d: float) -> bool:
 		m.time = 6.0
 		m.cam.position = m.player.position - m.player.global_basis.z * 6.0 + Vector3(0, 2.4, 0) + m.player.global_basis.x * 2.5
 	if f == 28 or f == 54:
-		if DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png("/home/claude/v%d.png" % int(f == 54))
+		if DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png(UserData.shots() + "v%d.png" % int(f == 54))
 	return f >= 28

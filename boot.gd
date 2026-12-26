@@ -1,31 +1,37 @@
 extends Control
 # 2D only: if this screen appears, the engine runs on the phone
 
+var status: Label
+
 func _ready() -> void:
 	var last := "nothing yet"
 	if FileAccess.file_exists("user://stage.txt"): last = FileAccess.get_file_as_string("user://stage.txt")
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
 	var box := VBoxContainer.new()
-	box.position = Vector2(320, 120)
-	box.add_theme_constant_override("separation", 24)
-	add_child(box)
+	box.add_theme_constant_override("separation", 20)
+	center.add_child(box)
 	text(box, "PROJECT NITRO", 64)
-	text(box, "Last step reached: " + last, 30)
+	status = text(box, "Last step reached: " + last, 30)
 	text(box, "If it closes, open again and use Safe mode.", 26)
-	button(box, "Start game", false)
-	button(box, "Start in Safe mode", true)
+	button(box, "Start game", start.bind(false))
+	button(box, "Start in Safe mode", start.bind(true))
+	button(box, "Erase save data (fixes a stuck game)", erase)
 
-func text(box: Node, value: String, size: int) -> void:
+func text(box: Node, value: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = value
 	l.add_theme_font_size_override("font_size", size)
 	box.add_child(l)
+	return l
 
-func button(box: Node, value: String, safe: bool) -> void:
+func button(box: Node, value: String, action: Callable) -> void:
 	var b := Button.new()
 	b.text = value
-	b.custom_minimum_size = Vector2(620, 100)
-	b.add_theme_font_size_override("font_size", 36)
-	b.pressed.connect(start.bind(safe))
+	b.custom_minimum_size = Vector2(620, 90)
+	b.add_theme_font_size_override("font_size", 34)
+	b.pressed.connect(action)
 	box.add_child(b)
 
 func start(safe: bool) -> void:
@@ -33,3 +39,10 @@ func start(safe: bool) -> void:
 	if f: f.store_string("1" if safe else "0")
 	f = null
 	get_tree().change_scene_to_file("res://main.tscn")
+
+# A corrupt save can stop the game from reaching its own menu, and a phone has no file
+# manager: this is the way out that does not mean clearing all app data.
+func erase() -> void:
+	for path in ["user://save.json", "user://save.bak", "user://save.tmp", "user://ghost.dat", "user://stage.txt"]:
+		DirAccess.remove_absolute(path)
+	if is_instance_valid(status): status.text = "Save data erased. Start the game."

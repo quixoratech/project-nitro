@@ -1,8 +1,9 @@
 extends SceneTree
+const UserData := preload("res://tests/_userdata.gd")
 var m
 var f := 0
 func _initialize() -> void:
-	DirAccess.remove_absolute("user://save.json")
+	UserData.wipe()
 	var s := FileAccess.open("user://stage.txt", FileAccess.WRITE)
 	s.store_string("race start" if "--safe" in OS.get_cmdline_user_args() else "")
 	s.close()
