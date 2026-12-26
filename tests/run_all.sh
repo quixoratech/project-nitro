@@ -34,10 +34,11 @@ for test in "$ROOT"/tests/*.gd; do
 	$RUN "$GODOT" --headless --path "$ROOT" --script "res://tests/$name" >"$OUT" 2>&1
 	status=$?
 	cat "$OUT"
-	if [ "$status" -ne 0 ]; then
+	# A script that fails to compile can exit 0, so check the output too
+	if [ "$status" -ne 0 ] || grep -qE 'SCRIPT ERROR|Parse Error' "$OUT"; then
 		fail=1
 		failed="$failed $name"
-		reason="$(grep -E 'FAIL |SCRIPT ERROR|Parse Error|Parse Error|ERROR:|error' "$OUT" | head -4 | tr '\n' ' ' | cut -c1-600)"
+		reason="$(grep -E 'FAIL |SCRIPT ERROR|Parse Error|ERROR:' "$OUT" | head -4 | tr '\n' ' ' | cut -c1-600)"
 		if [ -z "$reason" ]; then
 			reason="exit $status, last line: $(tail -2 "$OUT" | tr '\n' ' ' | cut -c1-400)"
 		fi

@@ -33,8 +33,8 @@ func _physics_process(_d: float) -> bool:
 	if f < 4: return false
 	if not m.racing:
 		# the race is torn down when it ends, so the car is gone by now
-		var health := m.player.health if is_instance_valid(m.player) else 0.0
-		print("mode %d: won=%s seconds=%.0f flags=%d/%d time_left=%.0f health=%d" % [m.mode, m.leg == m.targets.size() - 1 and m.remaining > 0.0, (f - t0) / 60.0 - 3.0, m.leg, m.targets.size(), m.remaining, health])
+		var health: float = m.player.health if is_instance_valid(m.player) else 0.0
+		print("mode %d: won=%s seconds=%.0f flags=%d/%d time_left=%.0f health=%.0f" % [m.mode, m.leg == m.targets.size() - 1 and m.remaining > 0.0, (f - t0) / 60.0 - 3.0, m.leg, m.targets.size(), m.remaining, health])
 		for a in ["gas", "brake", "left", "right"]: Input.action_release(a)
 		run += 1
 		if run == 2: return true
