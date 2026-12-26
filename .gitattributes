@@ -1,0 +1,18 @@
+# Keep GDScript and resource text files LF so diffs stay readable across platforms
+* text=auto eol=lf
+*.gd text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.godot text eol=lf
+*.cfg text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+
+# Binary assets: never diff or convert them
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.res binary
+*.jks binary
+*.keystore binary
