@@ -5,7 +5,7 @@ Compatibility renderer. Procedural terrain, seven modes, three cars, no imported
 textures or models, no plugins and no network access: the whole game is about 2,000
 lines of GDScript plus procedurally generated meshes and audio.
 
-* [Run it](#run-it) · [Play](#play) · [Tests](#tests) · [Android build](#android-build) ·
+* [Run it](#run-it) · [Play](#play) · [Tests](#tests) · [Get the APK](#get-the-apk-on-your-phone) ·
   [When it breaks](#when-it-breaks) · [Layout](#project-layout) · [Docs](#documentation)
 
 ## Run it
@@ -60,18 +60,38 @@ assertions; the rest are diagnostics that print numbers for a human to read. See
 use the same `user://` folder as the game — they keep one backup of your profile as
 `user://save.before-tests.json`.
 
-## Android build
+## Get the APK on your phone
+
+Every push to `main` (and every `v*` tag) builds an APK on GitHub's runners and
+publishes it as the asset of the rolling **latest-build** release:
+<https://github.com/quixoratech/project-nitro/releases/tag/latest-build>
+
+1. Open that link on the phone and tap **ProjectNitro.apk**.
+2. Open the download and allow installing from that source.
+3. Android 7.0 or newer.
+
+The build is signed with a throwaway key unless you add the repository secrets
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_USER` and `ANDROID_KEYSTORE_PASSWORD`.
+With them, a new build installs over the old one; without them you have to uninstall
+first, because the key changes every build.
+
+## Build the APK yourself
 
 `export_presets.cfg` holds the Android preset (arm64 + armv7, package
-`org.projectnitro.game`). It deliberately contains no keystore or password:
+`org.projectnitro.game`). It deliberately contains no keystore or password, so pass one
+at export time:
 
 ```sh
+export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$HOME/keys/nitro-release.jks
+export GODOT_ANDROID_KEYSTORE_RELEASE_USER=nitro
+export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=...   # from your password manager
 godot --headless --path . --export-release "Android" ProjectNitro.apk
 ```
 
-Signing is explained in [signing/README.md](signing/README.md). Read that file before
-publishing anything: the release key that used to be committed here is compromised and
-must not be reused.
+You need the Godot 4.4.1 editor, the matching export templates (Editor > Manage Export
+Templates), OpenJDK 17 and an Android SDK with build-tools. Signing is explained in
+[signing/README.md](signing/README.md) — read it before publishing anything: the release
+key that used to be committed here is compromised and must not be reused.
 
 ## When it breaks
 

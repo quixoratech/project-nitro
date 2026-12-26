@@ -27,5 +27,23 @@ jobs:
       - name: Import the project (builds the .godot cache)
         run: ./godot --headless --path . --import || true
 
+      # The import step only loads resources a scene references, so an unreferenced
+      # script such as tests/drive.gd can be broken without any step noticing. Parse
+      # them all up front: this takes seconds and names the file that is broken.
+      - name: Check every script compiles
+        run: |
+          fail=0
+          while read -r f; do
+            out="$(./godot --headless --path . --check-only --script "res://$f" 2>&1)"
+            status=$?
+            if [ "$status" -ne 0 ] || echo "$out" | grep -qE 'SCRIPT ERROR|Parse Error'; then
+              reason="$(echo "$out" | grep -E 'SCRIPT ERROR|Parse Error' | head -2 | tr '\n' ' ' | cut -c1-600)"
+              echo "::error title=$f does not compile::$reason"
+              fail=1
+            fi
+          done < <(git ls-files '*.gd')
+          echo "checked $(git ls-files '*.gd' | wc -l) scripts"
+          exit $fail
+
       - name: Run the headless tests
         run: GODOT=./godot ./tests/run_all.sh
