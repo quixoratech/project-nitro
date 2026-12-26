@@ -1,5 +1,12 @@
+# Manual verification log
+
+**This is a historical record of what was checked by hand during development, phase by
+phase. It is not a test suite and it is not up to date.** For how to run the automated
+tests and what they cover, see [TESTING.md](TESTING.md). Entries below describe the
+build at the time they were written; several "not verified" notes are still true.
+
 ## Verified (Godot 4.8, Linux)
-tests/selftest.gd (headless): 2-lap race with 3 AI finishes; save and reload. It resets your save.
+tests/selftest.gd (headless): 2-lap race with 3 AI finishes; save and reload. It used to reset your save (tests now keep a backup, see TESTING.md).
 tests/modes.gd (software OpenGL): drift, exploration and circuit start and drive; one upgrade purchase; menu and HUD screenshots checked.
 ## Not verified
 Sound by ear, garage screen, orb pickup, drift scoring, water and collision effects, rain/fog looks on a GPU, touch input, other screen shapes, Android run/export (no preset or SDK), FPS, memory, heat.
@@ -21,6 +28,6 @@ tests/drive.gd drives both missions with real steering: off-road 37 s of 65, del
 ## Phase 10
 tests/ghost.gd: a finished time trial records a ghost, the next one replays it, and the focus-lost signal pauses the race. Ghost appearance and real Android app switching are not verified.
 ## Final run
-All seven headless scripts in tests/ and a boot of the exported game pack ran with no script errors. The APK signature verifies; it holds arm64 and 32-bit libraries. The APK has NOT been installed or run on any Android device: startup, touch, sound, FPS, memory and heat are unverified.
+All headless scripts in tests/ and a boot of the exported game pack ran with no script errors. The APK signature verifies; it holds arm64 and 32-bit libraries. The APK has NOT been installed or run on any Android device: startup, touch, sound, FPS, memory and heat are unverified.
 ## Version 1.2
 Headless race, roads and all-mode tests pass; valley, desert, water, start gate rendered with Mesa softpipe. At the start line on Low: 28k triangles (was 15k). Not run on a phone by us: FPS, shadows and reflection on Mali, heat.

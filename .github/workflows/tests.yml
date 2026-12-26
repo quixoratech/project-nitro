@@ -1,0 +1,31 @@
+name: headless tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # Set this to the Godot version the project is developed with. The download
+      # below comes from godotengine/godot-builds, which publishes every stable build
+      # as Godot_v<version>-stable_linux.x86_64.zip.
+      GODOT_VERSION: "4.4.1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the Godot editor
+        run: |
+          set -e
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl -fsSL -o godot.zip "$url"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+          chmod +x godot
+
+      - name: Import the project (builds the .godot cache)
+        run: ./godot --headless --path . --import || true
+
+      - name: Run the headless tests
+        run: GODOT=./godot ./tests/run_all.sh
