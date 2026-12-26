@@ -1,0 +1,24 @@
+extends SceneTree
+var m
+var f := 0
+func _initialize() -> void:
+	DirAccess.remove_absolute("user://save.json")
+	m = load("res://main.tscn").instantiate()
+	root.add_child(m)
+func _physics_process(_d: float) -> bool:
+	f += 1
+	if f == 5: m.start()
+	if f == 200: Input.action_press("gas")
+	if f == 320: m.player.linear_velocity += Vector3(15, 0, 0)
+	if f == 330:
+		print("health=", m.player.health)
+		m.player.passed = 99
+	if f == 340:
+		m.load_save()
+		print("done=", m.data.done, " races=", m.data.stats.races, " credits=", m.data.credits)
+		m.profile()
+	if f == 345 and DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png("/home/claude/p.png")
+	if f == 346: m.show_menu()
+	RenderingServer.render_loop_enabled = f > 341
+	if f == 350 and DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png("/home/claude/q.png")
+	return f >= 350

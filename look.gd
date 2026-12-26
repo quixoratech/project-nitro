@@ -1,0 +1,233 @@
+extends RefCounted
+# Procedural materials and meshes (Compatibility renderer)
+
+static var cache := {}
+
+static func noise(freq: float, normal := false, cells := false) -> NoiseTexture2D:
+	var key := [freq, normal, cells]
+	if not cache.has(key):
+		var n := FastNoiseLite.new()
+		n.frequency = freq
+		n.fractal_octaves = 4
+		if cells:
+			n.noise_type = FastNoiseLite.TYPE_CELLULAR
+			n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+		var t := NoiseTexture2D.new()
+		t.width = 256
+		t.height = 256
+		t.seamless = true
+		t.as_normal_map = normal
+		t.bump_strength = 6.0
+		t.noise = n
+		cache[key] = t
+	return cache[key]
+
+static func shader(code: String, params := {}) -> ShaderMaterial:
+	if not cache.has(code):
+		var s := Shader.new()
+		s.code = code
+		cache[code] = s
+	var m := ShaderMaterial.new()
+	m.shader = cache[code]
+	for k in params: m.set_shader_parameter(k, params[k])
+	return m
+
+static func terrain() -> ShaderMaterial:
+	return shader("""shader_type spatial;
+uniform sampler2D detail : repeat_enable, filter_linear_mipmap;
+uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap;
+varying vec3 w; varying float flatness;
+void vertex() { w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; flatness = NORMAL.y; TANGENT = vec3(1,0,0); BINORMAL = vec3(0,0,1); }
+void fragment() {
+	float a = texture(detail, w.xz * 0.09).r;
+	float b = texture(detail, w.xz * 0.013).r;
+	vec3 base = pow(COLOR.rgb, vec3(1.6)) * (0.45 + 0.7 * a) * (0.75 + 0.5 * b);
+	vec3 rock = vec3(0.16, 0.13, 0.11) * (0.5 + a);
+	ALBEDO = mix(base, rock, smoothstep(0.06, 0.2, 1.0 - flatness));
+	NORMAL_MAP = texture(bump, w.xz * 0.11).rgb;
+	NORMAL_MAP_DEPTH = 1.2;
+	ROUGHNESS = 0.75 + 0.25 * a;
+}""", {"detail": noise(0.03), "bump": noise(0.02, true)})
+
+static func paint(c: Color) -> ShaderMaterial:
+	return shader("""shader_type spatial;
+uniform vec4 tint : source_color;
+uniform sampler2D grain : repeat_enable;
+void fragment() {
+	float n = texture(grain, UV * 3.0).r;
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	ALBEDO = tint.rgb; METALLIC = 0.55; ROUGHNESS = 0.16 + 0.12 * n;
+	EMISSION = vec3(0.55, 0.65, 0.9) * rim * 0.3;
+}""", {"tint": c, "grain": noise(0.05)})
+
+static func water() -> ShaderMaterial:
+	return shader("""shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D ripples : hint_normal, repeat_enable;
+uniform sampler2D cells : repeat_enable;
+uniform sampler2D mirror : source_color;
+uniform float use_mirror = 0.0;
+varying vec3 w;
+void vertex() { w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; VERTEX.y += sin(w.x * 1.3 + TIME * 2.0) * 0.03; TANGENT = vec3(1,0,0); BINORMAL = vec3(0,0,1); }
+void fragment() {
+	vec2 uv = w.xz * 0.12;
+	vec3 n = texture(ripples, uv + TIME * 0.03).rgb;
+	NORMAL_MAP = n;
+	float k = texture(cells, uv * 1.3 + TIME * 0.04).r;
+	float k2 = texture(cells, uv * 1.1 - TIME * 0.03).r;
+	float caustic = pow(clamp(1.0 - abs(k - k2), 0.0, 1.0), 14.0);
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	vec3 refl = texture(mirror, vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + (n.xy - 0.5) * 0.05).rgb;
+	ALBEDO = vec3(0.02, 0.09, 0.11); ROUGHNESS = 0.07; METALLIC = 0.2;
+	EMISSION = vec3(0.35, 0.6, 0.55) * caustic * 0.3 + refl * use_mirror * (0.25 + fres);
+	ALPHA = (0.6 + 0.35 * fres) * (1.0 - smoothstep(0.65, 1.0, length(UV * 2.0 - 1.0)));
+}""", {"ripples": noise(0.03, true), "cells": noise(0.04, false, true)})
+
+static func sky() -> ShaderMaterial:
+	return shader("""shader_type sky;
+uniform sampler2D clouds : repeat_enable;
+uniform vec3 top : source_color;
+uniform vec3 horizon : source_color;
+void sky() {
+	float h = clamp(EYEDIR.y, 0.0, 1.0);
+	vec3 c = mix(horizon, top, pow(h, 0.45));
+	float n = texture(clouds, EYEDIR.xz / (h + 0.3) * 0.3).r;
+	c = mix(c, horizon * 0.35 + vec3(0.65), smoothstep(0.52, 0.8, n) * smoothstep(0.02, 0.2, h) * clamp(top.b * 2.0, 0.1, 0.9));
+	if (LIGHT0_ENABLED) c += LIGHT0_COLOR * pow(max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0), 500.0) * 2.5 * LIGHT0_ENERGY;
+	COLOR = EYEDIR.y < 0.0 ? horizon * 0.6 : c;
+}""", {"clouds": noise(0.012)})
+
+static func tower() -> ShaderMaterial:
+	return shader("""shader_type spatial;
+varying vec3 p;
+void vertex() { p = VERTEX; }
+void fragment() {
+	vec2 g = vec2(p.x + p.z, p.y) * vec2(1.6, 0.9);
+	vec2 f = fract(g);
+	float pane = step(0.2, f.x) * step(f.x, 0.8) * step(0.25, f.y) * step(f.y, 0.75);
+	float lit = step(0.45, fract(sin(dot(floor(g), vec2(12.9, 78.2))) * 43758.5));
+	ALBEDO = mix(vec3(0.05, 0.06, 0.09), vec3(0.02), pane); METALLIC = 0.6; ROUGHNESS = 0.3;
+	EMISSION = COLOR.rgb * pane * lit * 1.4;
+}""")
+
+static func std(c: Color, metal := 0.0, rough := 0.9) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.metallic = metal
+	m.roughness = rough
+	m.vertex_color_use_as_albedo = true
+	return m
+
+static func rust() -> StandardMaterial3D:
+	var m := std(Color(0.45, 0.2, 0.08), 0.6, 1.0)
+	m.roughness_texture = noise(0.04)
+	m.normal_enabled = true
+	m.normal_texture = noise(0.05, true)
+	return m
+
+static func stone() -> StandardMaterial3D:
+	var m := std(Color.WHITE)
+	m.normal_enabled = true
+	m.normal_texture = noise(0.025, true, true)
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * 0.45
+	return m
+
+# One flat triangle facing away from "inside", whatever order it is given in
+static func tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, inside: Vector3, col := Color.WHITE) -> void:
+	var n := (c - a).cross(b - a)
+	if n.dot((a + b + c) / 3.0 - inside) < 0.0:
+		var t := b
+		b = c
+		c = t
+		n = -n
+	for p in [a, b, c]:
+		st.set_color(col)
+		st.set_normal(n.normalized())
+		st.set_uv(Vector2(p.x + p.y, p.z + p.y) * 0.25)
+		st.add_vertex(p)
+
+# Stations are [z, half width, bottom, top]; the cross section has rounded shoulders
+static func loft(rows: Array) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := []
+	for r in rows:
+		var w: float = r[1]
+		var lo: float = r[2]
+		var hi: float = r[3]
+		var z: float = r[0]
+		var ring := []
+		for p in [[-0.82, 0.0], [-1.0, 0.25], [-0.98, 0.7], [-0.8, 0.96], [-0.4, 1.0], [0.4, 1.0], [0.8, 0.96], [0.98, 0.7], [1.0, 0.25], [0.82, 0.0]]:
+			ring.append(Vector3(p[0] * w, lerpf(lo, hi, p[1]), z))
+		rings.append(ring)
+	for i in rings.size() - 1:
+		var mid := Vector3(0, (rows[i][2] + rows[i][3]) * 0.5, (rows[i][0] + rows[i + 1][0]) * 0.5)
+		for k in 10:
+			var j := (k + 1) % 10
+			tri(st, rings[i][k], rings[i][j], rings[i + 1][k], mid)
+			tri(st, rings[i][j], rings[i + 1][j], rings[i + 1][k], mid)
+	for e in [0, rings.size() - 1]:
+		var inner := Vector3(0, (rows[e][2] + rows[e][3]) * 0.5, rows[e][0] + (0.3 if e == 0 else -0.3))
+		for k in 10:
+			tri(st, rings[e][k], rings[e][(k + 1) % 10], Vector3(0, inner.y, rows[e][0]), inner)
+	return st.commit()
+
+static func blob(st: SurfaceTool, at: Vector3, size: Vector3, col: Color, jitter: float, seed_: int) -> void:
+	var s := SphereMesh.new()
+	s.radius = 1.0
+	s.height = 2.0
+	s.radial_segments = 7
+	s.rings = 4
+	var arr := s.get_mesh_arrays()
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var n := FastNoiseLite.new()
+	n.seed = seed_
+	n.frequency = 0.9
+	for i in range(0, idx.size(), 3):
+		var p := []
+		for k in 3:
+			var q: Vector3 = v[idx[i + k]]
+			p.append(at + q * size * (1.0 + jitter * n.get_noise_3dv(q * 2.0)))
+		# darker underneath: baked ambient occlusion
+		var shade := clampf(0.75 + ((p[0].y - at.y) / size.y) * 0.45, 0.4, 1.15)
+		tri(st, p[0], p[1], p[2], at, col * Color(shade, shade, shade))
+
+static func cone(st: SurfaceTool, y0: float, y1: float, r: float, col: Color) -> void:
+	for k in 9:
+		var a := Vector3(cos(k * TAU / 9.0) * r, y0 + (k % 2) * 0.25, sin(k * TAU / 9.0) * r)
+		var b := Vector3(cos((k + 1) * TAU / 9.0) * r, y0 + ((k + 1) % 2) * 0.25, sin((k + 1) * TAU / 9.0) * r)
+		tri(st, a, b, Vector3(0, y1, 0), Vector3(0, y0, 0), col * Color(0.8, 0.8, 0.8) if k % 2 else col)
+		tri(st, a, b, Vector3(0, y0 + 0.5, 0), Vector3(0, y1, 0), col * Color(0.35, 0.35, 0.35))
+
+static func prop(kind: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if kind == 0:
+		blob(st, Vector3(0, 0.7, 0), Vector3(1.8, 1.3, 1.5), Color(0.34, 0.2, 0.12), 0.9, 3)
+		blob(st, Vector3(1.5, 0.3, 0.6), Vector3(0.8, 0.6, 0.7), Color(0.3, 0.18, 0.11), 0.9, 5)
+	else:
+		cone(st, 0.0, 2.6, 0.28, Color(0.16, 0.09, 0.05))
+		if kind == 1:
+			for k in 4: cone(st, 1.2 + k * 1.15, 3.6 + k * 1.15, 2.1 - k * 0.4, Color(0.035, 0.13, 0.08) if k < 3 else Color(0.55, 0.62, 0.66))
+		else:
+			for p in [Vector3(0, 3.6, 0), Vector3(1.1, 3.0, 0.3), Vector3(-1.0, 3.2, -0.4), Vector3(0.2, 4.5, -0.2)]:
+				blob(st, p, Vector3(1.5, 1.25, 1.5), Color(0.07, 0.2, 0.035), 0.8, int(p.x * 7.0) + 11)
+	return st.commit()
+
+static func soft(c: Color, add := false) -> StandardMaterial3D:
+	var g := Gradient.new()
+	g.set_color(0, c)
+	g.set_color(1, Color(c.r, c.g, c.b, 0.0))
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(0.5, 0.0)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = t
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if add: m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	return m

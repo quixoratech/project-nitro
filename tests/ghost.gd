@@ -1,0 +1,29 @@
+extends SceneTree
+var m
+var f := 0
+var run := 0
+var start := 0
+func _initialize() -> void:
+	DirAccess.remove_absolute("user://save.json")
+	DirAccess.remove_absolute("user://ghost.dat")
+	m = load("res://main.tscn").instantiate()
+	root.add_child(m)
+func _physics_process(_d: float) -> bool:
+	f += 1
+	if f == 3:
+		m.mode = 1
+		m.start()
+		m.player.ai = true
+	if f > 3 and run == 0 and not m.racing:
+		print("first trial: best=%.1f samples=%d" % [m.data.best_trial, m.rec.size()])
+		run = 1
+		start = f
+		m.start()
+	if run == 1 and f == start + 600:
+		print("second trial: ghost_visible=%s ghost_from_start=%.0f" % [m.ghost.visible, m.ghost.position.distance_to(m.world.track_point(-0.04))])
+		m.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+		print("focus lost: paused=", paused)
+		m.show_menu()
+		print("menu: paused=%s ghost_visible=%s" % [paused, m.ghost.visible])
+		return true
+	return f > 15000

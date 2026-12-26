@@ -1,0 +1,26 @@
+extends SceneTree
+var m
+var f := 0
+func _initialize() -> void:
+	DirAccess.remove_absolute("user://save.json")
+	DirAccess.remove_absolute("user://safe.txt")
+	m = load("res://main.tscn").instantiate()
+	root.add_child(m)
+func _process(_d: float) -> bool:
+	f += 1
+	if f == 2:
+		m.data.quality = 1
+		m.apply_quality()
+		m.start()
+		m.time = 0.0
+		m.data.tod = 0
+		m.apply_quality()
+	RenderingServer.render_loop_enabled = f > 24
+	var a := [3.62, 1.0]
+	if f == 4 or f == 30:
+		m.player.place(a[int(f == 30)], -2.0)
+		m.time = 6.0
+		m.cam.position = m.player.position - m.player.global_basis.z * 6.0 + Vector3(0, 2.4, 0) + m.player.global_basis.x * 2.5
+	if f == 28 or f == 54:
+		if DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png("/home/claude/v%d.png" % int(f == 54))
+	return f >= 28

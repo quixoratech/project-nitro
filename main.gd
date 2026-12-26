@@ -1,0 +1,630 @@
+extends Node3D
+const Car := preload("res://car.gd")
+const World := preload("res://world.gd")
+const Sound := preload("res://sound.gd")
+const Extras := preload("res://extras.gd")
+const Minimap := preload("res://minimap.gd")
+const MODES := ["Circuit race", "Time trial", "Drift challenge", "Exploration", "Checkpoint rush", "Off-road challenge", "Delivery run"]
+const WEATHER := ["Clear", "Rain", "Fog"]
+const PAINTS := [Color.TRANSPARENT, Color.ORANGE, Color.PURPLE, Color.WHITE, Color(0.05, 0.05, 0.06)]
+const Scenery := preload("res://scenery.gd")
+const TIMES := ["Day", "Sunset", "Night"]
+const LEVELS := ["Easy", "Normal", "Hard"]
+const Routes := preload("res://routes.gd")
+const GHOST := "user://ghost.dat"
+const Look := preload("res://look.gd")
+const Decor := preload("res://decor.gd")
+const CPS := 12
+const LAPS := 2
+const SAVE := "user://save.json"
+var data := {"credits": 0, "owned": [0], "car": 0, "best": 0.0, "quality": -1, "far_cam": false, "up": [[0,0,0],[0,0,0],[0,0,0]], "paint": [0,0,0], "weather": 0, "sfx": 0.8, "music": 0.5, "orbs": [], "best_trial": 0.0, "best_drift": 0, "tod": 0, "level": 1, "found": [], "sens": 0.5, "done": [], "stats": {"races": 0, "wins": 0, "km": 0.0, "top": 0.0}}
+var world
+var player
+var cars: Array = []
+var cam := Camera3D.new()
+var sun := DirectionalLight3D.new()
+var env := Environment.new()
+var ui := CanvasLayer.new()
+var marker := MeshInstance3D.new()
+var info: Label
+var bar: ProgressBar
+var racing := false
+var finished := false
+var mode := 0
+var score := 0.0
+var shake := 0.0
+var sound := Sound.new()
+var extras := Extras.new()
+var map: Control
+var boosting := false
+var safe := false
+var decor := Decor.new()
+var routes := Routes.new()
+var start_a := -1.0
+var targets: Array[Vector3] = []
+var leg := 0
+var ghost := Node3D.new()
+var ghost_path: Array = []
+var rec: Array = []
+var big: Label
+var slow := 0.0
+var beep_at := 0
+var remaining := 20.0
+var counted := 0
+var last_stage := ""
+var stage := ""
+
+func mark(s: String) -> void:
+	if s == stage: return
+	stage = s
+	var f := FileAccess.open("user://stage.txt", FileAccess.WRITE)
+	if f: f.store_string(s)
+var time := 0.0
+
+func _ready() -> void:
+	last_stage = FileAccess.get_file_as_string("user://stage.txt") if FileAccess.file_exists("user://stage.txt") else ""
+	var keys := {"gas": KEY_UP, "brake": KEY_DOWN, "left": KEY_LEFT, "right": KEY_RIGHT, "nitro": KEY_SHIFT, "drift": KEY_SPACE, "reset": KEY_R}
+	for a in keys:
+		InputMap.add_action(a)
+		var e := InputEventKey.new()
+		e.keycode = keys[a]
+		InputMap.action_add_event(a, e)
+	load_save()
+	safe = FileAccess.file_exists("user://safe.txt") and FileAccess.get_file_as_string("user://safe.txt") == "1"
+	if data.quality < 0: data.quality = 0 if OS.get_memory_info().physical < 5000000000 else 2
+	var sky := Sky.new()
+	sky.sky_material = Look.sky()
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.55, 0.55, 0.65)
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.6, 0.45, 0.45)
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	sun.rotation_degrees = Vector3(-42, 35, 0)
+	sun.light_color = Color(1.0, 0.9, 0.75)
+	add_child(sun)
+	mark("loading world")
+	if safe:
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color(0.5, 0.4, 0.45)
+		env.fog_enabled = false
+	world = World.new()
+	world.safe = safe
+	add_child(world)
+	cam.position = Vector3(190, 25, -40)
+	add_child(cam)
+	cam.look_at(Vector3(180, 0, 30))
+	var ring := CylinderMesh.new()
+	ring.top_radius = 1.2
+	ring.bottom_radius = 1.2
+	ring.height = 30.0
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.1, 1.0, 0.8, 0.35)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	marker.mesh = ring
+	marker.material_override = m
+	add_child(marker)
+	add_child(ui)
+	add_child(extras)
+	var scenery := Scenery.new()
+	add_child(scenery)
+	scenery.setup(world)
+	add_child(routes)
+	routes.setup(world, scenery)
+	mark("loading effects")
+	extras.setup(world, safe)
+	mark("loading sound")
+	sound.silent = safe
+	add_child(sound)
+	if not safe:
+		add_child(decor)
+		decor.setup(world, world.track_point(Extras.WATER_A) + Vector3.UP * 0.3)
+	add_child(ghost)
+	for part in [[Vector3(1.8, 0.5, 3.5), 0.4], [Vector3(1.5, 0.45, 1.6), 0.9]]:
+		var body := BoxMesh.new()
+		body.size = part[0]
+		extras.mesh(body, extras.flat(Color(0.4, 0.9, 1.0, 0.35)), Vector3(0, part[1], 0)).reparent(ghost, false)
+	ghost.hide()
+	apply_quality()
+	show_menu("Safe mode: last run stopped at %s. " % last_stage if safe else "")
+	mark("menu")
+	ghost.hide()
+	if racing: save()
+	mark("drawing first frame")
+	for n in 30: await get_tree().process_frame
+	if stage == "drawing first frame": mark("menu ok")
+
+func load_save() -> void:
+	if not FileAccess.file_exists(SAVE): return
+	var d = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	if d is Dictionary: data.merge(d, true)
+	data.car = int(data.car)
+	data.quality = int(data.quality)
+	data.owned = data.owned.map(func(x): return int(x))
+	data.orbs = data.orbs.map(func(x): return int(x))
+	data.weather = int(data.weather)
+	data.tod = int(data.tod)
+	data.level = int(data.level)
+
+func save() -> void:
+	var f := FileAccess.open(SAVE, FileAccess.WRITE)
+	if f: f.store_string(JSON.stringify(data))
+
+func apply_quality() -> void:
+	var q: int = 0 if safe else data.quality
+	get_viewport().scaling_3d_scale = [0.6, 0.8, 1.0][q]
+	Engine.max_fps = [30, 45, 60][q]
+	sun.shadow_enabled = q >= 1
+	env.glow_enabled = q >= 1
+	if world.has_node("grass"): world.get_node("grass").visible = q > 0
+	env.fog_density = [0.007, 0.0045, 0.003][q]
+	cam.far = [220.0, 320.0, 450.0][q]
+	if data.weather == 2: env.fog_density *= 3.0
+	extras.rain.amount = [100, 220, 350][q]
+	extras.rain.emitting = data.weather == 1 and not safe
+	extras.road.roughness = 0.15 if data.weather == 1 else 0.85
+	extras.road.normal_enabled = q > 0 and not safe
+	sun.light_energy = 1.0 if data.weather == 0 else 0.5
+	var t: int = data.tod
+	sun.light_energy *= [0.95, 0.9, 0.15][t]
+	sun.light_color = [Color.WHITE, Color(1.0, 0.82, 0.6), Color(0.5, 0.6, 1.0)][t]
+	env.ambient_light_color = [Color(0.36, 0.42, 0.55), Color(0.42, 0.38, 0.48), Color(0.16, 0.18, 0.32)][t]
+	env.sky.sky_material.set_shader_parameter("top", [Color(0.2, 0.45, 0.85), Color(0.06, 0.1, 0.25), Color(0.005, 0.008, 0.03)][t])
+	var horizon: Color = [Color(0.7, 0.82, 0.95), Color(0.95, 0.55, 0.35), Color(0.05, 0.06, 0.14)][t]
+	env.sky.sky_material.set_shader_parameter("horizon", horizon)
+	env.fog_light_color = horizon
+	env.fog_height = 1.0
+	env.fog_density *= 0.6
+	env.tonemap_exposure = 0.85
+	env.fog_height_density = 0.0 if safe else 0.025
+	env.fog_sky_affect = 0.25
+	env.glow_intensity = 0.6
+	env.glow_bloom = 0.05
+	sun.shadow_blur = 1.6
+	sun.directional_shadow_max_distance = 55.0 if q == 1 else 90.0
+	sound.volumes(data.sfx, data.music)
+	sound.loop("rain", data.weather == 1)
+	sound.loop("music", true)
+
+func button(parent: Node, text: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(460, 56)
+	b.add_theme_font_size_override("font_size", 30)
+	b.pressed.connect(action, CONNECT_DEFERRED)
+	parent.add_child(b)
+	return b
+
+func label(parent: Node, text: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)
+	parent.add_child(l)
+	return l
+
+func clear_ui() -> void:
+	for c in ui.get_children(): c.queue_free()
+
+func change(key: String, value) -> void:
+	data[key] = value
+	save()
+	apply_quality()
+	show_menu()
+
+func screen(message: String) -> GridContainer:
+	mark("menu")
+	get_tree().paused = false
+	racing = false
+	marker.hide()
+	ghost.hide()
+	for k in ["engine", "tyre"]: sound.loop(k, false)
+	clear_ui()
+	var shade := ColorRect.new()
+	shade.color = Color(0.02, 0.03, 0.08, 0.6)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(shade)
+	var v := VBoxContainer.new()
+	v.position = Vector2(60, 30)
+	v.add_theme_constant_override("separation", 8)
+	ui.add_child(v)
+	label(v, "PROJECT NITRO", 72).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
+	label(v, "%sCredits %d" % [message, data.credits], 28)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 14)
+	g.add_theme_constant_override("v_separation", 8)
+	v.add_child(g)
+	return g
+
+func slider(g: Node, title: String, key: String) -> void:
+	var h := HBoxContainer.new()
+	g.add_child(h)
+	label(h, title, 28).custom_minimum_size.x = 120
+	var s := HSlider.new()
+	s.max_value = 1.0
+	s.step = 0.1
+	s.value = data[key]
+	s.custom_minimum_size = Vector2(330, 60)
+	s.value_changed.connect(func(x):
+		data[key] = x
+		sound.volumes(data.sfx, data.music)
+		save())
+	h.add_child(s)
+
+func show_menu(message := "") -> void:
+	var g := screen(message)
+	var c: Dictionary = Car.CARS[data.car]
+	var owned: bool = data.car in data.owned
+	button(g, "Car: %s%s" % [c.name, "" if owned else " (locked)"], func(): change("car", (data.car + 1) % 3))
+	button(g, "Mode: " + MODES[mode], func():
+		mode = (mode + 1) % MODES.size()
+		show_menu())
+	button(g, "Start", func():
+		start_a = -1.0
+		start()).disabled = not owned
+	if owned: button(g, "Garage", garage)
+	else: button(g, "Buy for %d" % c.price, buy).disabled = data.credits < c.price
+	button(g, "Weather: " + WEATHER[data.weather], func(): change("weather", (data.weather + 1) % 3))
+	button(g, "Graphics: " + ["Low", "Medium", "High"][data.quality], func(): change("quality", (data.quality + 1) % 3))
+	button(g, "Camera: " + ("Far" if data.far_cam else "Near"), func(): change("far_cam", not data.far_cam))
+	label(g, "Best: race %.1fs, trial %.1fs, drift %d" % [data.best, data.best_trial, data.best_drift], 22)
+	if safe: button(g, "Turn safe mode off (then restart)", func():
+		data.safe = false
+		save()
+		show_menu("Restart the game now. "))
+	button(g, "Time: " + TIMES[data.tod], func(): change("tod", (data.tod + 1) % 3))
+	button(g, "Rivals: " + LEVELS[data.level], func(): change("level", (data.level + 1) % 3))
+	button(g, "World map", world_map)
+	button(g, "Profile", profile)
+	slider(g, "Steer", "sens")
+	slider(g, "Sound", "sfx")
+	slider(g, "Music", "music")
+
+const GOALS := [["first", "First finish", 100], ["win", "Win a circuit race", 200], ["fast", "Reach 150 km/h", 200], ["km", "Drive 10 km", 250], ["drift", "500 drift points", 300], ["orbs", "Collect all 20 orbs", 500], ["marks", "Find all 4 landmarks", 400], ["garage", "Own all 3 cars", 300]]
+
+func met(id: String) -> bool:
+	var s: Dictionary = data.stats
+	match id:
+		"first": return s.races >= 1
+		"win": return s.wins >= 1
+		"fast": return s.top >= 150.0
+		"km": return s.km >= 10.0
+		"drift": return data.best_drift >= 500
+		"orbs": return data.orbs.size() >= 20
+		"marks": return data.found.size() >= 4
+	return data.owned.size() >= 3
+
+func award() -> void:
+	for g in GOALS:
+		if g[0] not in data.done and met(g[0]):
+			data.done.append(g[0])
+			data.credits = int(data.credits) + g[2]
+			sound.shot("coin")
+			save()
+
+func profile() -> void:
+	award()
+	var g := screen("Profile. ")
+	var s: Dictionary = data.stats
+	button(g, "Back", show_menu)
+	label(g, "Races %d  Wins %d\n%.1f km  Top %d km/h" % [s.races, s.wins, s.km, s.top], 24)
+	for goal in GOALS:
+		label(g, "%s %s (+%d)" % ["DONE" if goal[0] in data.done else "-", goal[1], goal[2]], 28)
+
+func world_map() -> void:
+	var g := screen("Explore: pick a start. ")
+	var places := ["Desert", "Alpine", "Valley", "Neon city"]
+	for i in 4:
+		button(g, places[i], func():
+			mode = 3
+			start_a = 0.3 + i * PI / 2.0
+			start()).disabled = data.car not in data.owned
+	button(g, "Back", show_menu)
+	var chart := Minimap.new()
+	chart.main = self
+	chart.position = Vector2(1000, 180)
+	chart.scale = Vector2(1.4, 1.4)
+	ui.add_child(chart)
+	var found := ""
+	for key in routes.marks: found += (key if key in data.found else "???") + "\n"
+	var l := label(ui, found, 28)
+	l.position = Vector2(1000, 460)
+
+func garage() -> void:
+	var g := screen("Garage. ")
+	var i: int = data.car
+	button(g, "Paint %d of %d" % [int(data.paint[i]) + 1, PAINTS.size()], func():
+		data.paint[i] = (int(data.paint[i]) + 1) % PAINTS.size()
+		save()
+		garage())
+	for k in 3:
+		var lv := int(data.up[i][k])
+		var b := button(g, "%s %d/3%s" % [["Engine", "Tyres", "Nitro"][k], lv, "" if lv == 3 else ": %d" % (200 * (lv + 1))], upgrade.bind(k))
+		b.disabled = lv == 3 or data.credits < 200 * (lv + 1)
+	button(g, "Back", show_menu)
+
+func upgrade(k: int) -> void:
+	var lv := int(data.up[data.car][k])
+	var cost := 200 * (lv + 1)
+	if lv < 3 and data.credits >= cost:
+		data.credits = int(data.credits) - cost
+		data.up[data.car][k] = lv + 1
+		save()
+	garage()
+
+func buy() -> void:
+	var price: int = Car.CARS[data.car].price
+	if data.credits >= price and data.car not in data.owned:
+		data.credits = int(data.credits) - price
+		data.owned.append(data.car)
+		save()
+	show_menu()
+
+func touch(action: String, text: String, pos: Vector2, size := Vector2(150, 130)) -> void:
+	var b := TouchScreenButton.new()
+	b.shape = RectangleShape2D.new()
+	b.shape.size = size
+	b.position = pos
+	b.action = action
+	b.passby_press = true
+	var bg := ColorRect.new()
+	bg.color = Color(0.03, 0.05, 0.1, 0.5)
+	bg.size = size
+	bg.position = -size / 2
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(bg)
+	var l := label(bg, text, 28)
+	l.size = size
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ui.add_child(b)
+
+func start() -> void:
+	mark("race start")
+	clear_ui()
+	for c in cars: c.free()
+	cars = []
+	for i in (4 if mode == 0 else 1):
+		var c = Car.new()
+		add_child(c)
+		c.setup(data.car, world, PAINTS[int(data.paint[data.car])] if i == 0 else [Color.YELLOW, Color.PURPLE, Color.WHITE][i - 1], data.up[data.car] if i == 0 else [0, 0, 0])
+		c.ai = i > 0
+		c.skill = 0.85 + i * 0.05
+		if i > 0:
+			c.cfg.top *= [0.82, 0.92, 1.02][data.level]
+			c.lane = (i - 2) * 3.0
+			c.bold = data.level == 2
+		if i == 0 and data.tod == 2:
+			var lamp := SpotLight3D.new()
+			lamp.position = Vector3(0, 1.0, 2.0)
+			lamp.rotation = Vector3(-0.08, PI, 0)
+			lamp.spot_range = 45.0
+			lamp.spot_angle = 32.0
+			lamp.light_energy = 5.0
+			c.add_child(lamp)
+		c.place(-0.04 - 0.035 * (i / 2), -3.0 if i % 2 == 0 else 3.0)
+		c.freeze = true
+		cars.append(c)
+	player = cars[0]
+	rec = []
+	ghost_path = []
+	if mode == 1 and FileAccess.file_exists(GHOST):
+		var stored = FileAccess.open(GHOST, FileAccess.READ).get_var()
+		if stored is Array: ghost_path = stored
+	ghost.hide()
+	if mode == 3 and start_a >= 0.0: player.place(start_a, 0.0)
+	time = -3.0
+	racing = true
+	finished = false
+	marker.visible = mode != 2 and mode != 3
+	counted = 0
+	leg = 0
+	targets.clear()
+	remaining = 45.0 if mode == 6 else (75.0 if mode == 5 else 20.0)
+	if mode == 5:
+		for i in 10:
+			var a := (i + 1) * TAU / 30.0
+			var r: float = world.track_r(a) + (12.5 if i % 2 else -12.5)
+			targets.append(Vector3(cos(a) * r, world.height(cos(a) * r, sin(a) * r), sin(a) * r))
+	if mode == 6:
+		for key in ["Sky bridge", "Glow cave", "Windmill", "Radio mast"]: targets.append(routes.marks[key])
+	score = 0.0
+	for n in extras.orbs.size(): extras.orbs[n].visible = mode == 3 and n not in data.orbs
+	var s := get_viewport().get_visible_rect().size
+	info = label(ui, "", 30)
+	info.position = Vector2(24, 16)
+	big = label(ui, "", 130)
+	big.size = s
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	big.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	beep_at = 0
+	slow = 0.0
+	bar = ProgressBar.new()
+	bar.position = Vector2(24, 150)
+	bar.size = Vector2(300, 24)
+	bar.max_value = 1.0
+	bar.step = 0.01
+	bar.show_percentage = false
+	ui.add_child(bar)
+	map = Minimap.new()
+	map.main = self
+	map.position = Vector2(s.x - 200, 190 if s.y > 900 else 130)
+	map.scale = Vector2(0.8, 0.8)
+	ui.add_child(map)
+	touch("left", "LEFT", Vector2(95, s.y - 90))
+	touch("right", "RIGHT", Vector2(260, s.y - 90))
+	touch("gas", "GAS", Vector2(s.x - 95, s.y - 90))
+	touch("brake", "BRAKE", Vector2(s.x - 260, s.y - 90))
+	touch("nitro", "NITRO", Vector2(s.x - 95, s.y - 235))
+	touch("drift", "DRIFT", Vector2(s.x - 260, s.y - 235))
+	touch("reset", "RESET", Vector2(80, 230), Vector2(120, 70))
+	var p := button(ui, "Pause", func(): get_tree().paused = not get_tree().paused)
+	p.custom_minimum_size = Vector2(120, 70)
+	p.size = Vector2(120, 70)
+	p.position = Vector2(s.x - 140, 8)
+	p.process_mode = Node.PROCESS_MODE_ALWAYS
+	var q := button(ui, "Menu", show_menu)
+	q.custom_minimum_size = Vector2(120, 70)
+	q.size = Vector2(120, 70)
+	q.position = Vector2(s.x - 280, 8)
+	q.process_mode = Node.PROCESS_MODE_ALWAYS
+
+func progress(c) -> float:
+	var t: Vector3 = world.track_point(TAU * (c.passed % CPS) / CPS)
+	return c.passed * 1000.0 - Vector2(c.position.x - t.x, c.position.z - t.z).length()
+
+func _physics_process(dt: float) -> void:
+	if not racing: return
+	time += dt
+	if mode == 1 and time >= 0.0: replay()
+	if time > 10.0: mark("racing fine")
+	var place := 1
+	for c in cars:
+		c.freeze = time < 0.0
+		var t: Vector3 = world.track_point(TAU * (c.passed % CPS) / CPS)
+		if Vector2(c.position.x - t.x, c.position.z - t.z).length() < 18.0: c.passed += 1
+		if c != player and progress(c) > progress(player): place += 1
+	feel(dt)
+	marker.position = world.track_point(TAU * (player.passed % CPS) / CPS) + Vector3.UP * 15.0
+	var kmh: float = absf(player.linear_velocity.dot(player.global_basis.z)) * 3.6
+	var gear := mini(int(kmh / 35.0) + 1, 6)
+	var rpm := 900 + int(fmod(kmh, 35.0) / 35.0 * 6000.0)
+	var lap := clampi((player.passed - 1) / CPS + 1, 1, LAPS)
+	if mode == 4 and time > 0.0:
+		remaining += (player.passed - counted) * 5.0 - dt
+		counted = player.passed
+	var fps := Engine.get_frames_per_second()
+	var success := false
+	if mode >= 5 and time > 0.0:
+		remaining -= dt
+		var goal_at := targets[leg]
+		marker.position = goal_at + Vector3.UP * 15.0
+		if Vector2(player.position.x - goal_at.x, player.position.z - goal_at.z).length() < (9.0 if mode == 5 else 28.0):
+			leg += 1
+			sound.shot("coin")
+			if mode == 6: remaining += 25.0
+			success = leg == targets.size()
+			leg = mini(leg, targets.size() - 1)
+	var status := "%.1f s   %d FPS" % [maxf(time, 0.0), fps]
+	big.text = str(ceili(-time)) if time < 0.0 else ("GO" if time < 1.0 else "")
+	var tick := ceili(-time) if time < 0.0 else 0
+	if time < 1.0 and tick + 1 != beep_at:
+		beep_at = tick + 1
+		sound.shot("beep" if tick > 0 else "coin")
+	# Low preset: lower the 3D resolution if frames stay slow
+	if data.quality == 0 and time > 3.0:
+		slow = slow + dt if fps < 25.0 else 0.0
+		if slow > 3.0:
+			slow = 0.0
+			get_viewport().scaling_3d_scale = maxf(0.45, get_viewport().scaling_3d_scale - 0.05)
+	var goal := "Lap %d/%d   position %d/%d" % [lap, LAPS, place, cars.size()]
+	if mode == 2: goal = "Drift score %d   time left %d" % [score, maxi(0, 90 - int(maxf(time, 0.0)))]
+	if mode == 3: goal = "Orbs %d/20   landmarks %d/4" % [data.orbs.size(), data.found.size()]
+	if mode == 4: goal = "Checkpoints %d   time left %d" % [player.passed, ceili(remaining)]
+	if mode >= 5: goal = "%s %d/%d   time left %d" % ["Flag" if mode == 5 else "Parcel stop", leg, targets.size(), ceili(remaining)]
+	info.text = "%d km/h   gear %d   %d rpm\n%s\n%s" % [kmh, gear, rpm, goal, status + "   car %d%%" % player.health]
+	bar.value = player.nitro
+	map.queue_redraw()
+	sound.loop("engine", true, 0.7 + rpm / 4000.0 + gear * 0.08)
+	if (mode < 2 and player.passed > LAPS * CPS) or (mode == 2 and time > 90.0) or (mode == 4 and (remaining <= 0.0 or player.passed > LAPS * CPS)) or (mode >= 5 and (success or remaining <= 0.0)): finish(place, success)
+
+# Ten samples a second: x, y, z and heading
+func replay() -> void:
+	var at := time * 10.0
+	var i := int(at)
+	if i >= rec.size():
+		var p: Vector3 = player.position
+		rec.append(Vector4(p.x, p.y, p.z, player.rotation.y))
+	ghost.visible = i + 1 < ghost_path.size()
+	if not ghost.visible: return
+	var a: Vector4 = ghost_path[i]
+	var b: Vector4 = ghost_path[i + 1]
+	ghost.position = Vector3(a.x, a.y, a.z).lerp(Vector3(b.x, b.y, b.z), at - i)
+	ghost.rotation.y = lerp_angle(a.w, b.w, at - i)
+
+func _notification(what: int) -> void:
+	# A call or app switch pauses the race
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and racing:
+		get_tree().paused = true
+		big.text = "PAUSED"
+		save()
+
+func feel(dt: float) -> void:
+	for c in cars:
+		c.wet = 0.8 if data.weather == 1 else 1.0
+		var wet_spot: bool = c.position.distance_to(world.track_point(Extras.WATER_A)) < 9.0
+		if wet_spot: c.apply_central_force(-c.linear_velocity * c.mass * 0.35)
+		if c == player:
+			extras.splash.position = c.position
+			extras.splash.emitting = not safe and wet_spot and c.linear_velocity.length() > 5.0
+	player.sens = 0.6 + data.sens * 0.8
+	if time > 0.0:
+		var speed: float = player.linear_velocity.length()
+		data.stats.km += speed * dt / 1000.0
+		data.stats.top = maxf(data.stats.top, speed * 3.6)
+	if player.impact > 1.0:
+		player.health = maxf(0.0, player.health - player.impact * 3.0)
+		shake = minf(player.impact * 0.08, 0.7)
+		if not safe: extras.burst(player.position + Vector3.UP * 0.5)
+		sound.shot("hit")
+	var drifting: bool = player.slip > 3.0 and player.linear_velocity.length() > 8.0
+	sound.loop("tyre", drifting)
+	if mode == 2 and drifting and time > 0.0 and time < 90.0 and world.road_dist(player.position) < world.ROAD: score += player.slip * dt * 10.0
+	var boost: bool = Input.is_action_pressed("nitro") and player.nitro > 0.02
+	if boost and not boosting: sound.shot("nitro")
+	boosting = boost
+	if mode == 3:
+		for key in routes.marks:
+			if key not in data.found and player.position.distance_to(routes.marks[key]) < 32.0:
+				data.found.append(key)
+				data.credits = int(data.credits) + 200
+				sound.shot("coin")
+				save()
+		for n in extras.orbs.size():
+			var o := extras.orbs[n]
+			if o.visible and o.position.distance_to(player.position) < 3.5:
+				o.visible = false
+				data.orbs.append(n)
+				data.credits = int(data.credits) + 50
+				sound.shot("coin")
+				save()
+
+func finish(place: int, success := false) -> void:
+	finished = true
+	var reward: int = [[400, 250, 150, 100][place - 1], 150, int(score / 10.0), 0, player.passed * 25, 300 if success else 0, 450 if success else 0][mode]
+	data.credits = int(data.credits) + reward
+	if mode == 1 and (data.best_trial == 0.0 or time < data.best_trial or not FileAccess.file_exists(GHOST)):
+		var out := FileAccess.open(GHOST, FileAccess.WRITE)
+		if out: out.store_var(rec)
+	var key: String = "best" if mode == 0 else "best_trial"
+	if mode < 2 and (data[key] == 0.0 or time < data[key]): data[key] = time
+	if mode == 2: data.best_drift = maxi(int(data.best_drift), int(score))
+	if mode < 5 or success: data.stats.races += 1
+	if mode == 0 and place == 1: data.stats.wins += 1
+	award()
+	save()
+	var result: String = "P%d in %.1f s" % [place, time] if mode == 0 else MODES[mode] + (" failed" if mode >= 5 and not success else " done")
+	show_menu("%s, +%d. " % [result, reward])
+
+func _process(dt: float) -> void:
+	if not is_instance_valid(player): return
+	var back: Vector3 = -player.global_basis.z
+	back.y = 0
+	var d := 11.0 if data.far_cam else 7.5
+	var want: Vector3 = player.global_position + back.normalized() * d + Vector3.UP * d * 0.4
+	cam.position = cam.position.lerp(want, 1.0 - exp(-7.0 * dt))
+	shake = move_toward(shake, 0.0, dt * 2.0)
+	cam.look_at(player.global_position + Vector3.UP + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * shake)
+	if not safe: decor.reflect(cam, data.quality == 2 and racing)
+	extras.rain.position = cam.position + Vector3.UP * 9.0
+	cam.fov = 70.0 + minf(player.linear_velocity.length() * 0.3, 16.0)

@@ -1,0 +1,1 @@
+Compatibility renderer. Terrain split into chunks for frustum culling (all preloaded; the map is small). Scenery uses 4 MultiMeshes. CPU particles, no textures, no dynamic lights besides the sun. Shadows only on High. Camera distance, fog, render scale and FPS cap change per preset. No LOD or occlusion culling yet.
