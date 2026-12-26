@@ -10,6 +10,15 @@ Every file in `tests/` is a `SceneTree` script; the runner starts each one with
 `godot --headless --path . --script res://tests/<name>.gd`. Files starting with `_` are
 helpers and are not run. The same thing runs in CI (`.github/workflows/tests.yml`).
 
+Before running anything, CI parses every tracked `.gd` file with
+`godot --headless --path . --check-only --script res://<file>`. A script that nothing
+references is never compiled by the import step, so a type error in `tests/drive.gd` can
+otherwise sit in the tree until a test happens to load it.
+
+When a script fails, the runner re-echoes its `FAIL` / `SCRIPT ERROR` / `ERROR:` lines as
+a GitHub Actions `::error` annotation, so the reason appears in the checks UI and can be
+read through the API without the raw log.
+
 A single script can be run on its own:
 
 ```sh
@@ -26,8 +35,9 @@ instead of printing a number that nobody reads. `tests/save.gd` and `tests/selft
 use it; the remaining scripts still print for a human to inspect.
 
 **A runtime error inside a test does not necessarily fail the run.** Godot prints script
-errors and carries on; only parse errors and the explicit exit codes fail the process.
-Treat any `ERROR:` line in the output as a failure.
+errors and carries on; the runner therefore treats a non-zero exit *or* a `SCRIPT ERROR` /
+`Parse Error` line as a failure, and the exit code of `report()` decides the rest. Treat
+any other `ERROR:` line in the output as a failure too.
 
 ## Your save data
 
@@ -40,7 +50,7 @@ Screenshots go to `user://shots/`.
 
 | Script | Covers |
 |---|---|
-| `selftest.gd` | 2-lap race with 3 AI cars, throttle response, upright car, terrain built, save reload |
+| `selftest.gd` | 2-lap race with 3 AI cars, throttle moves the car, terrain built, save reload |
 | `save.gd` | defaults, save round trip, backup creation, junk/out-of-range saves, torn write recovery, menu build from a bad save, profile reset |
 | `drive.gd` | both missions driven with real steering instead of teleporting |
 | `ghost.gd` | a finished time trial records a ghost, the next one replays it, focus loss pauses |
@@ -56,6 +66,8 @@ Screenshots go to `user://shots/`.
 ## Still not covered by an automated test
 
 Touch input on a real device, audio by ear, GPU-only effects (rain, fog, reflections,
-glow), other screen shapes, Android export and install, memory, heat, and the frame rate
-on real hardware. See `TEST_REPORT.md` for the historical record of what was checked by
+glow), other screen shapes, installing and playing the APK on a phone, memory, heat, and
+the frame rate on real hardware. The APK *build* is covered: CI exports it, checks that it
+is signed, that both ABIs are present and that no tests or signing material leaked into
+it. See `TEST_REPORT.md` for the historical record of what was checked by
 hand and `README.md` for the boot screen's safe-mode and erase-save escape hatches.
