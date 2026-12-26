@@ -13,7 +13,7 @@ jobs:
       # as Godot_v<version>-stable_linux.x86_64.zip.
       GODOT_VERSION: "4.4.1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Fetch the Godot editor
         run: |
