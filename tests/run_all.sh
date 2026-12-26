@@ -4,6 +4,8 @@
 #   GODOT=/path/to/godot ./tests/run_all.sh
 #
 # Scripts whose name starts with an underscore are helpers, not tests.
+# On GitHub Actions the reason for a failure is echoed as an ::error annotation, so it
+# shows up in the checks UI instead of only in the raw log.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,16 +21,36 @@ RUN=""
 if command -v timeout >/dev/null 2>&1; then RUN="timeout 900"; fi
 
 fail=0
+passed=0
+failed=""
+OUT="$(mktemp)"
+
 for test in "$ROOT"/tests/*.gd; do
 	name="$(basename "$test")"
 	case "$name" in _*) continue ;; esac
 	echo
 	echo "=== $name ==="
 	# shellcheck disable=SC2086
-	$RUN "$GODOT" --headless --path "$ROOT" --script "res://tests/$name" || fail=1
+	$RUN "$GODOT" --headless --path "$ROOT" --script "res://tests/$name" >"$OUT" 2>&1
+	status=$?
+	cat "$OUT"
+	if [ "$status" -ne 0 ]; then
+		fail=1
+		failed="$failed $name"
+		reason="$(grep -E 'FAIL |SCRIPT ERROR|Parse Error|Parse Error|ERROR:|error' "$OUT" | head -4 | tr '\n' ' ' | cut -c1-600)"
+		if [ -z "$reason" ]; then
+			reason="exit $status, last line: $(tail -2 "$OUT" | tr '\n' ' ' | cut -c1-400)"
+		fi
+		echo "::error title=tests/$name failed (exit $status)::$reason"
+	else
+		passed=$((passed + 1))
+	fi
 done
 
+rm -f "$OUT"
+
 echo
+echo "$passed scripts passed; failed:$failed"
 if [ "$fail" -eq 0 ]; then
 	echo "all tests passed"
 else
