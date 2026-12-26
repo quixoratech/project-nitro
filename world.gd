@@ -4,6 +4,7 @@ const SIZE := 48.0
 const ENDS := [0.5, 2.5] # cross-country roads
 const RES := 12
 const LOD_AT := 120.0
+const LOD_FADE := 14.0
 const ROAD := 8.0
 const AMP := [7.0, 30.0, 10.0, 2.0] # desert, alpine, valley, neon city
 const GRIP := [0.7, 0.65, 0.8, 0.95]
@@ -67,10 +68,16 @@ func _ready() -> void:
 			var mid := Vector3((cx + 0.5) * SIZE, 0, (cz + 0.5) * SIZE)
 			if Vector2(mid.x, mid.z).length() > track_r(atan2(mid.z, mid.x)) + 140.0: continue
 			var mi := terrain(cx, cz, RES, mid)
+			# Overlap the two detail levels and dither one out as the other fades in,
+			# so the swap at LOD_AT is not a visible pop.
 			mi.visibility_range_end = LOD_AT
+			mi.visibility_range_end_margin = LOD_FADE
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			mi.create_trimesh_collision()
 			var far := terrain(cx, cz, 8, mid)
-			far.visibility_range_begin = LOD_AT
+			far.visibility_range_begin = LOD_AT - LOD_FADE
+			far.visibility_range_begin_margin = LOD_FADE
+			far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			far.position.y -= 0.4
 			chunks.append(mi)
 	if not safe: scatter()
@@ -145,6 +152,9 @@ func grass() -> void:
 	mm.mesh = st.commit()
 	mm.instance_count = 2400
 	var rng := RandomNumberGenerator.new()
+	# Fixed seed: the world has to look the same on every launch, otherwise visual
+	# and performance checks cannot be reproduced.
+	rng.seed = 11
 	for n in 2400:
 		var a := n * TAU / 2400.0
 		var r := track_r(a) + (1.0 if n % 2 else -1.0) * rng.randf_range(8.6, 20.0)

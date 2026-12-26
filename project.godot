@@ -1,18 +1,70 @@
+; Engine configuration file.
+; Declare the game's input actions here instead of only at runtime, so they show
+; up in Project Settings > Input Map and can be rebound in the editor.
+; main.gd only fills in the default keys when an action has no events yet.
+
 config_version=5
+
 [application]
+
 config/name="Project Nitro"
+config/version="1.2"
 config/icon="res://icon.png"
 run/main_scene="res://boot.tscn"
+; The Android back button is handled in main.gd (it leaves the race instead of
+; killing the app and dropping the run), so the engine must not quit on its own.
+config/quit_on_go_back=false
 config/features=PackedStringArray("4.8", "GL Compatibility")
+
 [display]
+
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=4
+
+[input]
+
+gas={
+"deadzone": 0.2,
+"events": []
+}
+brake={
+"deadzone": 0.2,
+"events": []
+}
+left={
+"deadzone": 0.2,
+"events": []
+}
+right={
+"deadzone": 0.2,
+"events": []
+}
+nitro={
+"deadzone": 0.2,
+"events": []
+}
+drift={
+"deadzone": 0.2,
+"events": []
+}
+reset={
+"deadzone": 0.2,
+"events": []
+}
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
 [physics]
+
 3d/physics_engine="Jolt Physics"
+
 [rendering]
+
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true

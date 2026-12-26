@@ -1,4 +1,5 @@
 extends SceneTree
+const UserData := preload("res://tests/_userdata.gd")
 # Drives both missions with real steering and throttle, no teleporting.
 var m
 var f := 0
@@ -9,7 +10,7 @@ var path: Array = []
 var back := 0
 var still := 0
 func _initialize() -> void:
-	DirAccess.remove_absolute("user://save.json")
+	UserData.wipe()
 	m = load("res://main.tscn").instantiate()
 	root.add_child(m)
 func begin(mode: int) -> void:
@@ -31,7 +32,9 @@ func _physics_process(_d: float) -> bool:
 	if f == 3: begin(5)
 	if f < 4: return false
 	if not m.racing:
-		print("mode %d: won=%s seconds=%.0f flags=%d/%d time_left=%.0f health=%d" % [m.mode, m.leg == m.targets.size() - 1 and m.remaining > 0.0, (f - t0) / 60.0 - 3.0, m.leg, m.targets.size(), m.remaining, m.player.health])
+		# the race is torn down when it ends, so the car is gone by now
+		var health := m.player.health if is_instance_valid(m.player) else 0.0
+		print("mode %d: won=%s seconds=%.0f flags=%d/%d time_left=%.0f health=%d" % [m.mode, m.leg == m.targets.size() - 1 and m.remaining > 0.0, (f - t0) / 60.0 - 3.0, m.leg, m.targets.size(), m.remaining, health])
 		for a in ["gas", "brake", "left", "right"]: Input.action_release(a)
 		run += 1
 		if run == 2: return true

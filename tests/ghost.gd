@@ -1,10 +1,11 @@
 extends SceneTree
+const UserData := preload("res://tests/_userdata.gd")
 var m
 var f := 0
 var run := 0
 var start := 0
 func _initialize() -> void:
-	DirAccess.remove_absolute("user://save.json")
+	UserData.wipe()
 	DirAccess.remove_absolute("user://ghost.dat")
 	m = load("res://main.tscn").instantiate()
 	root.add_child(m)

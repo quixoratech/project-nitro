@@ -17,7 +17,13 @@ const Decor := preload("res://decor.gd")
 const CPS := 12
 const LAPS := 2
 const SAVE := "user://save.json"
-var data := {"credits": 0, "owned": [0], "car": 0, "best": 0.0, "quality": -1, "far_cam": false, "up": [[0,0,0],[0,0,0],[0,0,0]], "paint": [0,0,0], "weather": 0, "sfx": 0.8, "music": 0.5, "orbs": [], "best_trial": 0.0, "best_drift": 0, "tod": 0, "level": 1, "found": [], "sens": 0.5, "done": [], "stats": {"races": 0, "wins": 0, "km": 0.0, "top": 0.0}}
+const SAVE_BAK := "user://save.bak"
+const SAVE_TMP := "user://save.tmp"
+const SAVE_VERSION := 2
+const STAGE := "user://stage.txt"
+const SAFE_FILE := "user://safe.txt"
+var data := {}
+var confirm_reset := false
 var world
 var player
 var cars: Array = []
@@ -57,20 +63,23 @@ var stage := ""
 func mark(s: String) -> void:
 	if s == stage: return
 	stage = s
-	var f := FileAccess.open("user://stage.txt", FileAccess.WRITE)
+	var f := FileAccess.open(STAGE, FileAccess.WRITE)
 	if f: f.store_string(s)
 var time := 0.0
 
 func _ready() -> void:
-	last_stage = FileAccess.get_file_as_string("user://stage.txt") if FileAccess.file_exists("user://stage.txt") else ""
+	last_stage = FileAccess.get_file_as_string(STAGE) if FileAccess.file_exists(STAGE) else ""
+	# Actions are declared in project.godot; only add default keys while they are empty
+	# so a rebinding done in the editor is never overwritten.
 	var keys := {"gas": KEY_UP, "brake": KEY_DOWN, "left": KEY_LEFT, "right": KEY_RIGHT, "nitro": KEY_SHIFT, "drift": KEY_SPACE, "reset": KEY_R}
 	for a in keys:
-		InputMap.add_action(a)
-		var e := InputEventKey.new()
-		e.keycode = keys[a]
-		InputMap.action_add_event(a, e)
+		if not InputMap.has_action(a): InputMap.add_action(a)
+		if InputMap.action_get_events(a).is_empty():
+			var e := InputEventKey.new()
+			e.keycode = keys[a]
+			InputMap.action_add_event(a, e)
 	load_save()
-	safe = FileAccess.file_exists("user://safe.txt") and FileAccess.get_file_as_string("user://safe.txt") == "1"
+	safe = FileAccess.file_exists(SAFE_FILE) and FileAccess.get_file_as_string(SAFE_FILE) == "1"
 	if data.quality < 0: data.quality = 0 if OS.get_memory_info().physical < 5000000000 else 2
 	var sky := Sky.new()
 	sky.sky_material = Look.sky()
@@ -142,23 +151,130 @@ func _ready() -> void:
 	if stage == "drawing first frame": mark("menu ok")
 
 func load_save() -> void:
-	if not FileAccess.file_exists(SAVE): return
-	var d = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
-	if d is Dictionary: data.merge(d, true)
-	data.car = int(data.car)
-	data.quality = int(data.quality)
-	data.owned = data.owned.map(func(x): return int(x))
-	data.orbs = data.orbs.map(func(x): return int(x))
-	data.weather = int(data.weather)
-	data.tod = int(data.tod)
-	data.level = int(data.level)
+	data = fresh_data()
+	var d = read_json(SAVE)
+	if not (d is Dictionary) and FileAccess.file_exists(SAVE_BAK):
+		d = read_json(SAVE_BAK)
+		if d is Dictionary: print("save.json was unreadable; recovered from save.bak")
+	if d is Dictionary:
+		# Only take known keys, so junk from an older or edited file is dropped
+		for key in data.keys():
+			if d.has(key): data[key] = d[key]
+	sanitize()
 
+# A save file can be truncated by the OS killing the app mid-write, so every write
+# goes to a temp file and is renamed into place, keeping the previous good file as .bak.
 func save() -> void:
-	var f := FileAccess.open(SAVE, FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify(data))
+	var text := JSON.stringify(data)
+	var f := FileAccess.open(SAVE_TMP, FileAccess.WRITE)
+	if f == null: return
+	f.store_string(text)
+	f.close()
+	if FileAccess.file_exists(SAVE): DirAccess.copy_absolute(SAVE, SAVE_BAK)
+	if DirAccess.rename_absolute(SAVE_TMP, SAVE) != OK:
+		var g := FileAccess.open(SAVE, FileAccess.WRITE)
+		if g != null:
+			g.store_string(text)
+			g.close()
+		DirAccess.remove_absolute(SAVE_TMP)
+
+func read_json(path: String):
+	if not FileAccess.file_exists(path): return null
+	var text := FileAccess.get_file_as_string(path)
+	if text.strip_edges().is_empty(): return null
+	return JSON.parse_string(text)
+
+func fresh_data() -> Dictionary:
+	# Built fresh every time: a shared literal would be mutated by every run
+	return {
+		"version": SAVE_VERSION,
+		"credits": 0, "owned": [0], "car": 0, "best": 0.0, "quality": -1, "far_cam": false,
+		"up": [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+		"paint": [0, 0, 0],
+		"weather": 0, "sfx": 0.8, "music": 0.5,
+		"orbs": [], "best_trial": 0.0, "best_drift": 0, "tod": 0, "level": 1,
+		"found": [], "sens": 0.5, "done": [],
+		"stats": {"races": 0, "wins": 0, "km": 0.0, "top": 0.0},
+	}
+
+# Anything read back from disk may be a string, a bool, null or a whole dictionary
+func num(v, fallback := 0.0) -> float:
+	match typeof(v):
+		TYPE_INT, TYPE_FLOAT: return float(v)
+		TYPE_BOOL: return 1.0 if v else 0.0
+		TYPE_STRING: return v.to_float()
+	return fallback
+
+func flag(v) -> bool:
+	return v if typeof(v) == TYPE_BOOL else num(v) > 0.5
+
+func int_list(v, lo: int, hi: int) -> Array:
+	var out: Array = []
+	if v is Array:
+		for x in v:
+			if typeof(x) == TYPE_INT or typeof(x) == TYPE_FLOAT:
+				var i := int(x)
+				if i >= lo and i < hi and not out.has(i): out.append(i)
+	return out
+
+func stat_block(v) -> Dictionary:
+	var out := {"races": 0, "wins": 0, "km": 0.0, "top": 0.0}
+	if v is Dictionary:
+		out.races = maxi(0, int(num(v.get("races"), 0.0)))
+		out.wins = maxi(0, int(num(v.get("wins"), 0.0)))
+		out.km = maxf(0.0, num(v.get("km"), 0.0))
+		out.top = maxf(0.0, num(v.get("top"), 0.0))
+	return out
+
+# Every value used later as an array index or loop bound is clamped here, so one bad
+# number in the save file can never stop the game from starting.
+func sanitize() -> void:
+	data.car = clampi(int(num(data.car)), 0, Car.CARS.size() - 1)
+	data.quality = clampi(int(num(data.quality, -1.0)), -1, 2)
+	data.weather = clampi(int(num(data.weather)), 0, WEATHER.size() - 1)
+	data.tod = clampi(int(num(data.tod)), 0, TIMES.size() - 1)
+	data.level = clampi(int(num(data.level)), 0, LEVELS.size() - 1)
+	data.best = maxf(0.0, num(data.best))
+	data.best_trial = maxf(0.0, num(data.best_trial))
+	data.best_drift = maxi(0, int(num(data.best_drift)))
+	data.credits = maxi(0, int(num(data.credits)))
+	data.sens = clampf(num(data.sens, 0.5), 0.0, 1.0)
+	data.sfx = clampf(num(data.sfx, 0.8), 0.0, 1.0)
+	data.music = clampf(num(data.music, 0.5), 0.0, 1.0)
+	data.far_cam = flag(data.far_cam)
+	data.owned = int_list(data.owned, 0, Car.CARS.size())
+	if not data.owned.has(0): data.owned.push_front(0)
+	if not data.owned.has(data.car): data.car = 0
+	data.paint = int_list(data.paint, 0, PAINTS.size())
+	while data.paint.size() < Car.CARS.size(): data.paint.append(0)
+	data.orbs = int_list(data.orbs, 0, extras.orbs.size() if extras.orbs.size() > 0 else 20)
+	var up: Array = []
+	for i in Car.CARS.size():
+		var src = data.up[i] if data.up is Array and i < data.up.size() else []
+		var row: Array = []
+		for k in 3:
+			row.append(clampi(int(num(src[k] if src is Array and k < src.size() else 0)), 0, 3))
+		up.append(row)
+	data.up = up
+	var found: Array = []
+	if data.found is Array:
+		for key in data.found:
+			if key is String: found.append(key)
+	data.found = found
+	var done: Array = []
+	var ids: Array = []
+	for g in GOALS: ids.append(g[0])
+	if data.done is Array:
+		for key in data.done:
+			if key is String and key in ids: done.append(key)
+	data.done = done
+	data.stats = stat_block(data.stats)
+	data.version = SAVE_VERSION
 
 func apply_quality() -> void:
-	var q: int = 0 if safe else data.quality
+	# Clamped again here: this is called from _ready before the menu, and an index
+	# error at that point would leave the game with no UI at all.
+	var q: int = clampi(0 if safe else int(data.quality), 0, 2)
 	get_viewport().scaling_3d_scale = [0.6, 0.8, 1.0][q]
 	Engine.max_fps = [30, 45, 60][q]
 	sun.shadow_enabled = q >= 1
@@ -214,6 +330,36 @@ func label(parent: Node, text: String, size: int) -> Label:
 func clear_ui() -> void:
 	for c in ui.get_children(): c.queue_free()
 
+# Leaving a race used to leave the cars simulating behind the menu, and freeing them
+# immediately in start() left dangling references behind. Do it in one place.
+func teardown() -> void:
+	racing = false
+	boosting = false
+	for c in cars:
+		if is_instance_valid(c):
+			c.set_physics_process(false)
+			c.queue_free()
+	cars = []
+	player = null
+	ghost.hide()
+
+func reset_profile() -> void:
+	for path in [SAVE, SAVE_BAK, SAVE_TMP, GHOST, STAGE]:
+		DirAccess.remove_absolute(path)
+	data = fresh_data()
+	if data.quality < 0: data.quality = 0 if OS.get_memory_info().physical < 5000000000 else 2
+	confirm_reset = false
+	save()
+	apply_quality()
+	show_menu("Profile erased. ")
+
+func safe_off() -> void:
+	var f := FileAccess.open(SAFE_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string("0")
+		f.close()
+	show_menu("Safe mode is off. Restart the app to apply it. ")
+
 func change(key: String, value) -> void:
 	data[key] = value
 	save()
@@ -223,9 +369,9 @@ func change(key: String, value) -> void:
 func screen(message: String) -> GridContainer:
 	mark("menu")
 	get_tree().paused = false
-	racing = false
+	confirm_reset = false
+	teardown()
 	marker.hide()
-	ghost.hide()
 	for k in ["engine", "tyre"]: sound.loop(k, false)
 	clear_ui()
 	var shade := ColorRect.new()
@@ -254,13 +400,18 @@ func slider(g: Node, title: String, key: String) -> void:
 	s.step = 0.1
 	s.value = data[key]
 	s.custom_minimum_size = Vector2(330, 60)
+	# Update in memory while dragging, write the file once the drag ends: a save is a
+	# rename plus a backup copy, which is too much work to do ten times a second.
 	s.value_changed.connect(func(x):
 		data[key] = x
-		sound.volumes(data.sfx, data.music)
-		save())
+		sound.volumes(data.sfx, data.music))
+	s.drag_ended.connect(func(_changed: bool): save())
 	h.add_child(s)
 
 func show_menu(message := "") -> void:
+	# The confirm state survives exactly one rebuild of this screen
+	var confirm := confirm_reset
+	confirm_reset = false
 	var g := screen(message)
 	var c: Dictionary = Car.CARS[data.car]
 	var owned: bool = data.car in data.owned
@@ -277,10 +428,13 @@ func show_menu(message := "") -> void:
 	button(g, "Graphics: " + ["Low", "Medium", "High"][data.quality], func(): change("quality", (data.quality + 1) % 3))
 	button(g, "Camera: " + ("Far" if data.far_cam else "Near"), func(): change("far_cam", not data.far_cam))
 	label(g, "Best: race %.1fs, trial %.1fs, drift %d" % [data.best, data.best_trial, data.best_drift], 22)
-	if safe: button(g, "Turn safe mode off (then restart)", func():
-		data.safe = false
-		save()
-		show_menu("Restart the game now. "))
+	if safe: button(g, "Turn safe mode off (then restart)", safe_off)
+	if confirm:
+		button(g, "Tap again to erase everything", reset_profile)
+	else:
+		button(g, "Reset profile", func():
+			confirm_reset = true
+			show_menu("Warning: the next tap erases credits, cars and records. "))
 	button(g, "Time: " + TIMES[data.tod], func(): change("tod", (data.tod + 1) % 3))
 	button(g, "Rivals: " + LEVELS[data.level], func(): change("level", (data.level + 1) % 3))
 	button(g, "World map", world_map)
@@ -391,7 +545,7 @@ func touch(action: String, text: String, pos: Vector2, size := Vector2(150, 130)
 func start() -> void:
 	mark("race start")
 	clear_ui()
-	for c in cars: c.free()
+	teardown()
 	cars = []
 	for i in (4 if mode == 0 else 1):
 		var c = Car.new()
@@ -491,15 +645,19 @@ func _physics_process(dt: float) -> void:
 	var place := 1
 	for c in cars:
 		c.freeze = time < 0.0
-		var t: Vector3 = world.track_point(TAU * (c.passed % CPS) / CPS)
-		if Vector2(c.position.x - t.x, c.position.z - t.z).length() < 18.0: c.passed += 1
+		# Only count checkpoints once the race is actually running. The grid is placed
+		# inside the first checkpoint's radius, so without this every car is credited
+		# with a checkpoint (and Checkpoint Rush a free five seconds) before the start.
+		if time > 0.0:
+			var t: Vector3 = world.track_point(TAU * (c.passed % CPS) / CPS)
+			if Vector2(c.position.x - t.x, c.position.z - t.z).length() < 18.0: c.passed += 1
 		if c != player and progress(c) > progress(player): place += 1
 	feel(dt)
 	marker.position = world.track_point(TAU * (player.passed % CPS) / CPS) + Vector3.UP * 15.0
 	var kmh: float = absf(player.linear_velocity.dot(player.global_basis.z)) * 3.6
 	var gear := mini(int(kmh / 35.0) + 1, 6)
 	var rpm := 900 + int(fmod(kmh, 35.0) / 35.0 * 6000.0)
-	var lap := clampi((player.passed - 1) / CPS + 1, 1, LAPS)
+	var lap := clampi(player.passed / CPS + 1, 1, LAPS)
 	if mode == 4 and time > 0.0:
 		remaining += (player.passed - counted) * 5.0 - dt
 		counted = player.passed
@@ -536,7 +694,7 @@ func _physics_process(dt: float) -> void:
 	bar.value = player.nitro
 	map.queue_redraw()
 	sound.loop("engine", true, 0.7 + rpm / 4000.0 + gear * 0.08)
-	if (mode < 2 and player.passed > LAPS * CPS) or (mode == 2 and time > 90.0) or (mode == 4 and (remaining <= 0.0 or player.passed > LAPS * CPS)) or (mode >= 5 and (success or remaining <= 0.0)): finish(place, success)
+	if (mode < 2 and player.passed >= LAPS * CPS) or (mode == 2 and time > 90.0) or (mode == 4 and (remaining <= 0.0 or player.passed >= LAPS * CPS)) or (mode >= 5 and (success or remaining <= 0.0)): finish(place, success)
 
 # Ten samples a second: x, y, z and heading
 func replay() -> void:
@@ -556,8 +714,15 @@ func _notification(what: int) -> void:
 	# A call or app switch pauses the race
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and racing:
 		get_tree().paused = true
-		big.text = "PAUSED"
+		if is_instance_valid(big): big.text = "PAUSED"
+		sound.loop("engine", false)
+		sound.loop("tyre", false)
 		save()
+	# Android back button: leave the race instead of letting the OS kill the app and
+	# drop the run. quit_on_go_back is false in project.godot, so this is the only path.
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if racing: show_menu("Paused. ")
+		else: get_tree().quit()
 
 func feel(dt: float) -> void:
 	for c in cars:

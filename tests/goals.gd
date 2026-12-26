@@ -1,8 +1,9 @@
 extends SceneTree
+const UserData := preload("res://tests/_userdata.gd")
 var m
 var f := 0
 func _initialize() -> void:
-	DirAccess.remove_absolute("user://save.json")
+	UserData.wipe()
 	m = load("res://main.tscn").instantiate()
 	root.add_child(m)
 func _physics_process(_d: float) -> bool:
@@ -17,8 +18,8 @@ func _physics_process(_d: float) -> bool:
 		m.load_save()
 		print("done=", m.data.done, " races=", m.data.stats.races, " credits=", m.data.credits)
 		m.profile()
-	if f == 345 and DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png("/home/claude/p.png")
+	if f == 345 and DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png(UserData.shots() + "p.png")
 	if f == 346: m.show_menu()
 	RenderingServer.render_loop_enabled = f > 341
-	if f == 350 and DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png("/home/claude/q.png")
+	if f == 350 and DisplayServer.get_name() != "headless": root.get_texture().get_image().save_png(UserData.shots() + "q.png")
 	return f >= 350
