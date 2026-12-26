@@ -3,6 +3,25 @@
 The phase history that used to sit in the README. Newest work first is not the order
 here: the phases are kept as they were written so earlier reports still line up.
 
+## Unreleased
+
+### Added
+- `android apk` workflow: every push builds a signed APK and, on `main` and `v*` tags,
+  attaches it to the rolling `latest-build` release, so a phone can install the game
+  without a build machine. Signing uses a throwaway key unless
+  `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_USER` / `ANDROID_KEYSTORE_PASSWORD` are
+  set.
+- `tests.yml` parses every tracked script with `--check-only` before running the suite.
+  `tests/run_all.sh` re-emits a failing script's `FAIL` / `SCRIPT ERROR` lines as a check
+  annotation instead of leaving them buried in the log.
+
+### Fixed
+- `tests/drive.gd` did not compile (`Cannot infer the type of "health"`): the health
+  readout copied a dynamic `m.player.health` into a `:=` binding.
+- `tests/selftest.gd` no longer asserts that the car is upright after an unsteered
+  three-second throttle burst, which depended on where the scenery happened to be.
+
+
 ## Phase 1 — first playable core
 
 Touch buttons; keyboard: arrows, Shift nitro, Space drift, R reset. Win credits to buy
