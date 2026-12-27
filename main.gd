@@ -383,7 +383,11 @@ func apply_quality() -> void:
 	world.grass_want = q > 0
 	if world.has_node("grass"): world.get_node("grass").visible = q > 0
 	world.night = [0.12, 0.3, 0.75][clampi(int(data.tod), 0, 2)]
+	if world.lamp_mat != null:
+		# Lamp heads: a dim warm bulb by day, the main source of light after dark
+		world.lamp_mat.emission_energy_multiplier = [0.25, 0.9, 2.4][clampi(int(data.tod), 0, 2)]
 	if world.city_mat != null: world.city_mat.set_shader_parameter("night", world.night)
+	if world.far_mat != null: world.far_mat.set_shader_parameter("night", world.night)
 	if decor.water != null: decor.water.visible = q >= 1
 	env.fog_density = [0.007, 0.0045, 0.003, 0.0022][q]
 	cam.far = [180.0, 300.0, 460.0, 620.0][q]
