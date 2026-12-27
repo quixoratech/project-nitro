@@ -34,8 +34,10 @@ jobs:
         run: |
           fail=0
           while read -r f; do
-            out="$(./godot --headless --path . --check-only --script "res://$f" 2>&1)"
-            status=$?
+            # GitHub runs this with bash -e, so a failing check would abort the
+            # script before it could say which file broke. Catch it explicitly.
+            status=0
+            out="$(./godot --headless --path . --check-only --script "res://$f" 2>&1)" || status=$?
             if [ "$status" -ne 0 ] || echo "$out" | grep -qE 'SCRIPT ERROR|Parse Error|Compile Error'; then
               reason="$(echo "$out" | grep -E 'SCRIPT ERROR|Parse Error|Compile Error' | head -3 | tr '\n' ' ' | cut -c1-800)"
               if [ -z "$reason" ]; then

@@ -52,7 +52,9 @@ jobs:
             --script res://tests/render.gd 2>&1 | tee render.log
           echo "--- shader and resource errors ---"
           if grep -qE 'SHADER ERROR|Shader compilation failed|CanvasItem\s+shader|Invalid shader|SCRIPT ERROR|Failed to load' render.log; then
-            echo "::error title=render::$(grep -E 'SHADER ERROR|Shader compilation failed|Invalid shader|SCRIPT ERROR|Failed to load|ERROR:' render.log | head -4 | tr '\n' ' ' | cut -c1-700)"
+            echo "::error title=render errors::$(grep -E 'SHADER ERROR|Shader compilation failed|Invalid shader|SCRIPT ERROR|Failed to load|ERROR:' render.log | head -4 | tr '\n' ' ' | cut -c1-600)"
+            # The "at: GDScript::reload (res://file.gd:123)" line states the cause
+            echo "::error title=render tail::$(tail -25 render.log | tr '\n' '~' | cut -c1-1400)"
             exit 1
           fi
           if grep -E 'ERROR:' render.log | grep -vqE 'resources still in use at exit|RID allocations of type|leaked at exit'; then
