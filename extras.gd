@@ -78,6 +78,12 @@ func setup(w, safe := false) -> void:
 	road.normal_scale = 0.2
 	road.cull_mode = BaseMaterial3D.CULL_DISABLED
 	road_mesh = ribbon(-7.6, 7.6, road, 0.06, false)
+	# Layer 3 only, and the main camera is told to see it. The wet shader samples the
+	# road mirror's viewport texture, so a camera that renders the road while that
+	# viewport is being drawn is a feedback loop: undefined on desktop GL, a driver
+	# reset on a phone. The mirror camera keeps cull_mask 1 and therefore never draws
+	# the road it feeds.
+	road_mesh.layers = 4
 	var white := flat(Color(0.9, 0.9, 0.85))
 	white.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ribbon(-7.3, -7.0, white, 0.09, false)

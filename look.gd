@@ -219,10 +219,26 @@ uniform vec3 top : source_color;
 uniform vec3 horizon : source_color;
 void sky() {
 	float h = clamp(EYEDIR.y, 0.0, 1.0);
-	vec3 c = mix(horizon, top, pow(h, 0.45));
-	float n = texture(clouds, EYEDIR.xz / (h + 0.3) * 0.3).r;
-	c = mix(c, horizon * 0.35 + vec3(0.65), smoothstep(0.52, 0.8, n) * smoothstep(0.02, 0.2, h) * clamp(top.b * 2.0, 0.1, 0.9));
-	if (LIGHT0_ENABLED) c += LIGHT0_COLOR * pow(max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0), 500.0) * 2.5 * LIGHT0_ENERGY;
+	// Steeper curve near the horizon: that band is what makes a sky read as air
+	vec3 c = mix(horizon, top, pow(h, 0.35));
+	float sun = 0.0;
+	if (LIGHT0_ENABLED) sun = max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0);
+	// The horizon warms towards the sun instead of being one flat colour
+	c = mix(c, horizon * 1.08 + LIGHT0_COLOR * 0.08, sun * 0.35 * (1.0 - h));
+	// Two cloud layers at different scales: one big shape, one broken detail
+	vec2 uv = EYEDIR.xz / (h + 0.3) * 0.3;
+	float n1 = texture(clouds, uv * 0.65).r;
+	float n2 = texture(clouds, uv * 1.9 + vec2(0.37, 0.11)).r;
+	float m = smoothstep(0.5, 0.78, n1) * 0.72 + smoothstep(0.58, 0.86, n2) * 0.28;
+	float lift = smoothstep(0.02, 0.22, h) * clamp(top.b * 2.2, 0.1, 0.95);
+	// Clouds catch the sun on the side they face it
+	vec3 lit = horizon * 0.45 + vec3(0.6) + LIGHT0_COLOR * sun * 0.35;
+	c = mix(c, lit, clamp(m, 0.0, 1.0) * lift);
+	if (LIGHT0_ENABLED) {
+		// Broad halo plus a tight disc, both dimmed behind cloud
+		float clear = 1.0 - clamp(m * 1.4, 0.0, 0.9) * lift;
+		c += LIGHT0_COLOR * LIGHT0_ENERGY * (pow(sun, 8.0) * 0.07 + pow(sun, 900.0) * 2.6) * clear;
+	}
 	COLOR = EYEDIR.y < 0.0 ? horizon * 0.6 : c;
 }""", {"clouds": noise(0.012)})
 

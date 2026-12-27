@@ -47,17 +47,25 @@ func _ready() -> void:
 		if AudioServer.get_bus_index(b) == -1:
 			AudioServer.add_bus()
 			AudioServer.set_bus_name(AudioServer.bus_count - 1, b)
-	add("engine", cached("engine", 1.0, true, func(t): return 0.3 * sin(TAU * 55 * t) + 0.18 * sin(TAU * 110 * t) + 0.12 * fmod(t * 83.0, 1.0)))
-	add("tyre", cached("tyre", 1.0, true, func(t): return randf_range(-0.25, 0.25) + 0.15 * sin(TAU * 900 * t)))
-	add("rain", cached("rain", 2.0, true, func(_t): return randf_range(-0.18, 0.18)))
-	add("hit", cached("hit", 0.3, false, func(t): return randf_range(-0.8, 0.8) * exp(-14.0 * t)))
-	add("nitro", cached("nitro", 0.8, false, func(t): return randf_range(-0.5, 0.5) * sin(PI * t / 0.8)))
-	add("beep", cached("beep", 0.2, false, func(t): return 0.4 * sin(TAU * 520 * t)))
-	add("coin", cached("coin", 0.25, false, func(t): return 0.4 * sin(TAU * (880 if t < 0.1 else 1320) * t) * exp(-6.0 * t)))
 	var notes := [110, 110, 165, 147, 131, 131, 196, 165]
-	add("music", cached("music", 4.0, true, func(t):
-		var beat := fmod(t, 0.25)
-		return 0.25 * sin(TAU * notes[int(t * 2.0) % 8] * (2 if int(t * 4.0) % 2 else 1) * beat) * exp(-8.0 * beat)), "Music")
+	var jobs := [
+		["engine", "SFX", 1.0, true, func(t): return 0.3 * sin(TAU * 55 * t) + 0.18 * sin(TAU * 110 * t) + 0.12 * fmod(t * 83.0, 1.0)],
+		["tyre", "SFX", 1.0, true, func(t): return randf_range(-0.25, 0.25) + 0.15 * sin(TAU * 900 * t)],
+		["rain", "SFX", 2.0, true, func(_t): return randf_range(-0.18, 0.18)],
+		["hit", "SFX", 0.3, false, func(t): return randf_range(-0.8, 0.8) * exp(-14.0 * t)],
+		["nitro", "SFX", 0.8, false, func(t): return randf_range(-0.5, 0.5) * sin(PI * t / 0.8)],
+		["beep", "SFX", 0.2, false, func(t): return 0.4 * sin(TAU * 520 * t)],
+		["coin", "SFX", 0.25, false, func(t): return 0.4 * sin(TAU * (880 if t < 0.1 else 1320) * t) * exp(-6.0 * t)],
+		["music", "Music", 4.0, true, func(t):
+			var beat := fmod(t, 0.25)
+			return 0.25 * sin(TAU * notes[int(t * 2.0) % 8] * (2 if int(t * 4.0) % 2 else 1) * beat) * exp(-8.0 * beat)],
+	]
+	# Synthesised on the first launch only, but 9.5 seconds of 22 kHz audio is a lot
+	# of interpreted samples: doing all of it in one frame froze the screen long
+	# enough on a phone for Android to call it an ANR. One sound per frame instead.
+	for j in jobs:
+		add(j[0], cached(j[0], j[2], j[3], j[4]), j[1])
+		await get_tree().process_frame
 
 func add(key: String, s: AudioStreamWAV, bus := "SFX") -> void:
 	var a := AudioStreamPlayer.new()

@@ -6,6 +6,10 @@ var status: Label
 func _ready() -> void:
 	var last := "nothing yet"
 	if FileAccess.file_exists("user://stage.txt"): last = FileAccess.get_file_as_string("user://stage.txt")
+	# main.gd writes a marker at every stage; "menu ok" is the one that means the
+	# last run finished loading. Anything else means it died on the way, so the next
+	# launch starts in safe mode by itself instead of dying the same way again.
+	var crashed := last != "nothing yet" and last != "menu ok"
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
@@ -14,9 +18,14 @@ func _ready() -> void:
 	center.add_child(box)
 	text(box, "PROJECT NITRO", 64)
 	status = text(box, "Last step reached: " + last, 30)
-	text(box, "If it closes, open again and use Safe mode.", 26)
-	button(box, "Start game", start.bind(false))
-	button(box, "Start in Safe mode", start.bind(true))
+	if crashed:
+		text(box, "The last run stopped while loading. Safe mode is on by default.", 26)
+		button(box, "Continue in Safe mode (recommended)", start.bind(true))
+		button(box, "Try normal mode anyway", start.bind(false))
+	else:
+		text(box, "If it closes, open again and use Safe mode.", 26)
+		button(box, "Start game", start.bind(false))
+		button(box, "Start in Safe mode", start.bind(true))
 	button(box, "Erase save data (fixes a stuck game)", erase)
 
 func text(box: Node, value: String, size: int) -> Label:

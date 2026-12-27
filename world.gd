@@ -13,6 +13,9 @@ var noise := FastNoiseLite.new()
 var safe := false
 var ground: Material
 var city_mat: ShaderMaterial
+# Set by main.gd before this node enters the tree: a phone gets fewer obstacles,
+# fewer collision bodies and less grass so both startup and the frame budget fit.
+var lite := false
 var chunks: Array[MeshInstance3D] = []
 
 func track_r(a: float) -> float: return 180.0 + 30.0 * sin(3.0 * a)
@@ -64,6 +67,7 @@ func _ready() -> void:
 	noise.seed = 7
 	noise.frequency = 0.015
 	ground = mat(Color.WHITE) if safe else Look.terrain()
+	var built := 0
 	for cx in range(-6, 6):
 		for cz in range(-6, 6):
 			var mid := Vector3((cx + 0.5) * SIZE, 0, (cz + 0.5) * SIZE)
@@ -74,13 +78,22 @@ func _ready() -> void:
 			mi.visibility_range_end = LOD_AT
 			mi.visibility_range_end_margin = LOD_FADE
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-			mi.create_trimesh_collision()
+			# Terrain far from the ring road can never be driven on, so it does not
+			# need a concave collision body: that is the expensive half of a chunk and
+			# on a 3 GB phone it was a hundred of them.
+			if safe or road_dist(mid) < (60.0 if lite else 95.0):
+				mi.create_trimesh_collision()
 			var far := terrain(cx, cz, 8, mid)
 			far.visibility_range_begin = LOD_AT - LOD_FADE
 			far.visibility_range_begin_margin = LOD_FADE
 			far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			far.position.y -= 0.4
 			chunks.append(mi)
+			built += 1
+			# Yield every few chunks. Building the whole world in one frame blocked the
+			# main thread for seconds on a phone, which Android reports as an ANR and
+			# kills the app: that is a crash with no error in it.
+			if built % 8 == 0: await get_tree().process_frame
 	if not safe: scatter()
 	if not safe: city()
 	tunnel()
@@ -150,7 +163,7 @@ func city() -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
 	var pal := [Color(0.52, 0.54, 0.6), Color(0.63, 0.59, 0.52), Color(0.44, 0.48, 0.56), Color(0.7, 0.66, 0.6), Color(0.47, 0.5, 0.54)]
-	var per := 9
+	var per := 6 if lite else 9
 	var tops: Array[Transform3D] = []
 	for v in 7:
 		var mesh: ArrayMesh = Look.building(v)
@@ -176,7 +189,9 @@ func city() -> void:
 			var c: Color = pal[rng.randi() % pal.size()] * Color(1, 1, 1, 1)
 			mm.set_instance_color(placed, c * rng.randf_range(0.85, 1.15))
 			var b := box.size
-			solid(body, Transform3D(xf.basis, p + Vector3.UP * b.y * 0.5), Vector3(b.x, b.y, b.z))
+			# Only the blocks a car could ever reach need to be solid
+			if road_dist(p) < 70.0:
+				solid(body, Transform3D(xf.basis, p + Vector3.UP * b.y * 0.5), Vector3(b.x, b.y, b.z))
 			if rng.randf() < 0.7:
 				tops.append(Transform3D(xf.basis, p + Vector3.UP * b.y))
 			placed += 1
@@ -230,13 +245,13 @@ func grass() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = st.commit()
-	mm.instance_count = 2400
+	mm.instance_count = 1200 if lite else 2400
 	var rng := RandomNumberGenerator.new()
 	# Fixed seed: the world has to look the same on every launch, otherwise visual
 	# and performance checks cannot be reproduced.
 	rng.seed = 11
-	for n in 2400:
-		var a := n * TAU / 2400.0
+	for n in mm.instance_count:
+		var a := n * TAU / float(mm.instance_count)
 		var r := track_r(a) + (1.0 if n % 2 else -1.0) * rng.randf_range(8.6, 20.0)
 		var p := Vector3(cos(a) * r, 0, sin(a) * r)
 		p.y = height(p.x, p.z)
