@@ -44,7 +44,7 @@ var wet_tick := 0
 # A phone gets the low preset until it proves it can hold a better one, and the
 # tuning happens once per launch by watching the real frame rate.
 var mobile := OS.has_feature("mobile")
-var weak := OS.has_feature("mobile") or OS.get_memory_info().physical < 4000000000
+var weak: bool = OS.has_feature("mobile") or int(OS.get_memory_info().physical) < 4000000000
 var tuned := false
 var tune_time := 0.0
 var tune_fps := 0.0
