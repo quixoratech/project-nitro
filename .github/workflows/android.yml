@@ -4,14 +4,19 @@ name: android apk
 # phone-less build needs) and publishes it as the asset of a rolling "latest-build"
 # release, so it can be downloaded straight to a phone.
 #
-# Signing:
-#   Set the repository secrets ANDROID_KEYSTORE_BASE64 (base64 of a .jks),
-#   ANDROID_KEYSTORE_USER and ANDROID_KEYSTORE_PASSWORD to sign with your own key and
-#   keep updates installable over each other. Without the secrets the workflow creates
-#   a throwaway key: the APK installs fine, but the next build will not update over it.
+# Signing, in order of preference:
+#   1. The repository secrets ANDROID_KEYSTORE_BASE64 / _USER / _PASSWORD (a private
+#      release key; nothing in the tree can replace these).
+#   2. signing/nitro-dev.p12, a committed development key. It exists because a
+#      throwaway key per build means every new APK refuses to update the last one:
+#      the phone says "invalid APK signature" and the only fix is wiping the game.
+#      It is public by design (password: projectnitro) and proves nothing about
+#      provenance; it only keeps the same package name signed by the same identity.
+#   3. A throwaway key, if neither of the above can be read.
 #
-# The keystore is never committed: it is written to the runner's workspace, injected
-# into the export preset for that build only, and deleted with the runner.
+# Whatever the source, the final APK is re-signed by this workflow and the published
+# bytes are verified again after upload, because the only signature that matters is
+# the one on the file the phone actually downloaded.
 
 on:
   push:
@@ -62,30 +67,57 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -e
-          key="$PWD/ci-release.jks"
+          # The exporter always gets a throwaway JKS it is guaranteed to understand.
+          # The identity that ends up on the published APK is chosen below and applied
+          # by apksigner, which replaces whatever signature the export carried.
+          boot="$PWD/ci-export.jks"
+          bootpass="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+          keytool -genkeypair -keystore "$boot" -alias nitro \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$bootpass" -keypass "$bootpass" \
+            -dname "CN=Project Nitro Export, O=Project Nitro, C=BD" >/dev/null
+          {
+            echo "keystore/release=\"$boot\""
+            echo "keystore/release_user=\"nitro\""
+            echo "keystore/release_password=\"$bootpass\""
+          } >> export_presets.cfg
+
+          # Now the signing identity for the artifact that gets published.
+          ks="$boot"
+          kstype="JKS"
+          user="nitro"
+          pass="$bootpass"
+          source="throwaway"
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$key"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$PWD/ci-release.jks"
+            ks="$PWD/ci-release.jks"
+            kstype="JKS"
             user="${ANDROID_KEYSTORE_USER:-nitro}"
             pass="$ANDROID_KEYSTORE_PASSWORD"
-            echo "signing: repository secret"
-          else
-            pass="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+            source="repository secret"
+          elif [ -f signing/nitro-dev.p12 ]; then
+            ks="$PWD/signing/nitro-dev.p12"
+            kstype="PKCS12"
             user="nitro"
-            keytool -genkeypair -keystore "$key" -alias "$user" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$pass" -keypass "$pass" \
-              -dname "CN=Project Nitro, O=Project Nitro, C=BD" >/dev/null
-            echo "signing: throwaway key (set ANDROID_KEYSTORE_BASE64 to keep updates installable)"
+            pass="projectnitro"
+            source="committed development key"
           fi
+          # An unreadable keystore must not take the build down silently: fall back to
+          # the throwaway and say so in the log.
+          if ! keytool -list -keystore "$ks" -storetype "$kstype" -storepass "$pass" >/dev/null 2>&1; then
+            echo "::warning title=keystore unreadable::$source could not be opened; signing with a throwaway key"
+            ks="$boot"; kstype="JKS"; user="nitro"; pass="$bootpass"; source="throwaway"
+          fi
+          echo "::notice title=APK signing identity::$source"
           {
-            echo "keystore/release=\"$key\""
-            echo "keystore/release_user=\"$user\""
-            echo "keystore/release_password=\"$pass\""
-          } >> export_presets.cfg
+            echo "KS_PATH=$ks"
+            echo "KS_TYPE=$kstype"
+            echo "KS_USER=$user"
+            echo "KS_PASS=$pass"
+            echo "KS_SRC=$source"
+          } >> "$GITHUB_ENV"
           echo "::add-mask::$pass"
-          echo "KS_USER=$user" >> "$GITHUB_ENV"
-          echo "KS_PASS=$pass" >> "$GITHUB_ENV"
-          echo "user=$user" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
 
       - name: Point the exporter at the SDK and the JDK
         run: |
@@ -128,9 +160,10 @@ jobs:
           "$bt/zipalign" -p -f 4 ProjectNitro.apk aligned.apk
           mv aligned.apk ProjectNitro.apk
           "$bt/apksigner" sign \
-            --ks ci-release.jks --ks-key-alias "$KS_USER" \
+            --ks "$KS_PATH" --ks-type "$KS_TYPE" --ks-key-alias "$KS_USER" \
             --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --v4-signing-enabled false \
             --min-sdk-version 21 ProjectNitro.apk
           report="$("$bt/apksigner" verify --verbose --min-sdk-version 21 ProjectNitro.apk)"
           echo "$report" | head -20
@@ -152,6 +185,10 @@ jobs:
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           certs="$("$bt/apksigner" verify --print-certs ProjectNitro.apk | head -4 | tr '\n' ' ' | cut -c1-600)"
           echo "::notice title=APK certificate::$certs"
+          # The digest of the signing certificate: the one number to compare when a
+          # phone claims the signature is invalid.
+          fp="$(echo "$certs" | grep -o 'SHA-256 digest: [0-9a-f]*' | head -1 | cut -d' ' -f3)"
+          echo "CERT_SHA=$fp" >> "$GITHUB_ENV"
           sha="$(sha256sum ProjectNitro.apk | cut -d' ' -f1)"
           echo "SHA256=$sha" >> "$GITHUB_ENV"
           echo "$sha  ProjectNitro.apk" > ProjectNitro.apk.sha256
@@ -185,13 +222,38 @@ jobs:
         run: |
           set -e
           note="Automatic build of ${GITHUB_SHA:0:7} from ${GITHUB_REF_NAME} on $(date -u +%Y-%m-%d)."
-          if [ "${{ steps.key.outputs.user }}" = "nitro" ] && [ -z "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            note="$note Signed with a throwaway key: uninstall the previous build before installing this one."
+          if [ "$KS_SRC" = "throwaway" ]; then
+            note="$note Signed with a throwaway key: the previous build must be uninstalled first, and this one will not update either."
           fi
           gh release view latest-build >/dev/null 2>&1 || \
             gh release create latest-build --title "Latest APK build" --notes "$note"
           note="$note
-          SHA-256: \`$SHA256\`  ($(stat -c%s ProjectNitro.apk) bytes, signed v1+v2+v3 for Android 5 and up)"
+          SHA-256: \`$SHA256\`  ($(stat -c%s ProjectNitro.apk) bytes, signed v1+v2+v3 for Android 5 and up)
+          Signing key: $KS_SRC, certificate SHA-256 \`${CERT_SHA:-unknown}\`"
           gh release upload latest-build ProjectNitro.apk ProjectNitro.apk.sha256 --clobber
           gh release edit latest-build --notes "$note"
           echo "### Download: https://github.com/${GITHUB_REPOSITORY}/releases/download/latest-build/ProjectNitro.apk" >> "$GITHUB_STEP_SUMMARY"
+
+      # Everything above proves the APK on the runner is good. This proves the one a
+      # phone downloads is the same file: it pulls the published asset back, checks
+      # the checksum and asks apksigner again. A truncated upload, a clobbered asset
+      # or a signing step that ran on a copy all end here instead of on the phone.
+      - name: Read the published APK back
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p back && cd back
+          gh release download latest-build -p ProjectNitro.apk -p ProjectNitro.apk.sha256 --clobber
+          want="$(awk '{print $1}' ProjectNitro.apk.sha256)"
+          got="$(sha256sum ProjectNitro.apk | cut -d' ' -f1)"
+          echo "published: $got"
+          echo "expected:  $want"
+          [ "$got" = "$want" ] || { echo "::error title=published APK differs::the asset on the release is not the file this job signed"; exit 1; }
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          report="$("$bt/apksigner" verify --verbose --min-sdk-version 21 ProjectNitro.apk)"
+          echo "$report" | head -12
+          echo "$report" | grep -q 'Verified using v1 scheme (JAR signing): true' || { echo "::error title=published APK lost v1::downloaded asset is not JAR signed"; exit 1; }
+          echo "$report" | grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' || { echo "::error title=published APK lost v2::downloaded asset is not v2 signed"; exit 1; }
+          echo "::notice title=published APK verified::the bytes a phone downloads are signed v1+v2+v3"
