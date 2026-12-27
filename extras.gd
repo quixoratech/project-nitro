@@ -86,9 +86,21 @@ func setup(w, safe := false) -> void:
 	road_mesh.layers = 4
 	var white := flat(Color(0.9, 0.9, 0.85))
 	white.cull_mode = BaseMaterial3D.CULL_DISABLED
-	ribbon(-7.3, -7.0, white, 0.09, false)
-	ribbon(7.0, 7.3, white, 0.09, false)
-	ribbon(-0.15, 0.15, white, 0.09, true)
+	# Edge lines, lane dividers and a dashed centre: four lanes of markings is what
+	# makes a wide strip of asphalt read as a road you are allowed to be fast on.
+	ribbon(-7.35, -7.05, white, 0.10, false)
+	ribbon(7.05, 7.35, white, 0.10, false)
+	ribbon(-0.16, 0.16, white, 0.10, true)
+	ribbon(-3.95, -3.65, white, 0.10, true)
+	ribbon(3.65, 3.95, white, 0.10, true)
+	# Kerb, then pavement. A raised edge and a footway are the two things every real
+	# street has and a painted road on bare terrain does not.
+	var kerb := flat(Color(0.66, 0.65, 0.63))
+	kerb.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for side in [1.0, -1.0]:
+		var a: float = 7.6 if side > 0.0 else -8.7
+		ribbon(a, a + 1.1, kerb, 0.19, false)
+		ribbon(a + 1.1, a + 1.1 + 2.6, flat(Color(0.48, 0.48, 0.5)), 0.34, false)
 	particles(rain, Vector3(0.02, 0.7, 0.02), Color(0.7, 0.8, 1.0, 0.5), 220, 2.0, 40.0, false)
 	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	rain.emission_box_extents = Vector3(18, 1, 18)

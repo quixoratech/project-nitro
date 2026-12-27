@@ -441,6 +441,15 @@ func _physics_process(dt: float) -> void:
 		dust.emitting = true
 	# Wedged on a slope with the throttle held is the case the old check missed: the
 	# car stays upright, so it never counted as stuck and never recovered.
+	# The map has an edge. The barrier is solid, but a physics glitch, a ram from
+	# behind or a respawn should never be able to put a car outside the world, so
+	# there is a clamp behind the wall as well.
+	if world != null and world.out_of_bounds(pos):
+		var a := atan2(pos.z, pos.x)
+		var r: float = world.edge_r(a) - 2.0
+		global_position = Vector3(cos(a) * r, pos.y, sin(a) * r)
+		linear_velocity *= 0.35
+		angular_velocity *= 0.5
 	var throttle := gas > 0.5
 	var pinned: bool = absf(v) < 1.2 and throttle
 	stuck = stuck + dt if global_basis.y.y < 0.3 or (ai and absf(v) < 1.0) or pinned else 0.0

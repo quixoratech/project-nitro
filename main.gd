@@ -146,6 +146,7 @@ func _ready() -> void:
 		env.background_color = Color(0.5, 0.4, 0.45)
 		env.fog_enabled = false
 	world = World.new()
+	world.map_id = int(data.map)
 	world.safe = safe
 	world.lite = weak or safe
 	add_child(world)
@@ -246,7 +247,7 @@ func read_json(path: String):
 func fresh_data() -> Dictionary:
 	# Built fresh every time: a shared literal would be mutated by every run
 	return {
-		"version": SAVE_VERSION, "cam": 0,
+		"version": SAVE_VERSION, "cam": 0, "map": 0,
 		"credits": 0, "owned": [0], "car": 0, "best": 0.0, "quality": -1, "far_cam": false,
 		"aa": -1, "fps_show": true,
 		"up": [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
@@ -306,6 +307,7 @@ func sanitize() -> void:
 	data.music = clampf(num(data.music, 0.5), 0.0, 1.0)
 	data.far_cam = flag(data.far_cam)
 	data.cam = clampi(int(num(data.cam, 1.0 if data.far_cam else 0.0)), 0, CAM_MODES.size() - 1)
+	data.map = clampi(int(num(data.map)), 0, World.MAPS.size() - 1)
 	data.owned = int_list(data.owned, 0, Car.CARS.size())
 	if not data.owned.has(0): data.owned.push_front(0)
 	if not data.owned.has(data.car): data.car = 0
@@ -384,7 +386,7 @@ func apply_quality() -> void:
 	env.sky.sky_material.set_shader_parameter("top", [Color(0.2, 0.45, 0.85), Color(0.06, 0.1, 0.25), Color(0.005, 0.008, 0.03)][t])
 	var horizon: Color = [Color(0.7, 0.82, 0.95), Color(0.95, 0.55, 0.35), Color(0.05, 0.06, 0.14)][t]
 	env.sky.sky_material.set_shader_parameter("horizon", horizon)
-	env.fog_light_color = horizon
+	env.fog_light_color = horizon.lerp(World.MAPS[clampi(int(data.map), 0, World.MAPS.size() - 1)].mist, 0.35)
 	env.fog_height = 1.0
 	env.fog_density *= 0.6
 	env.tonemap_exposure = 0.85
@@ -454,6 +456,7 @@ func settings() -> void:
 	label(box, "CONTROLS", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
 	row(box, "Camera", CAM_MODES[data.cam], func(d: int): set_opt("cam", cyc(int(data.cam), d, CAM_MODES.size())))
 	label(box, "RACE", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
+	row(box, "Map (rebuilds)", map_name(), func(d: int): change_map(d))
 	row(box, "Weather", WEATHER[data.weather], func(d: int): set_opt("weather", cyc(int(data.weather), d, WEATHER.size())))
 	row(box, "Time of day", TIMES[data.tod], func(d: int): set_opt("tod", cyc(int(data.tod), d, TIMES.size())))
 	row(box, "Rivals", LEVELS[data.level], func(d: int): set_opt("level", cyc(int(data.level), d, LEVELS.size())))
@@ -524,6 +527,18 @@ func safe_off() -> void:
 		f.close()
 	show_menu("Safe mode is off. Restart the app to apply it. ")
 
+func map_name() -> String:
+	return World.MAPS[clampi(int(data.map), 0, World.MAPS.size() - 1)].name
+
+# Each map generates its own ring, terrain and scenery, so switching one is a scene
+# reload rather than patching a built world. It costs a second of black screen on the
+# way in, which is the same thing a cold start costs.
+func change_map(d: int) -> void:
+	data.map = posmod(int(data.map) + d, World.MAPS.size())
+	save()
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
 func change(key: String, value) -> void:
 	data[key] = value
 	save()
@@ -588,6 +603,7 @@ func show_menu(message := "") -> void:
 		start()).disabled = not owned
 	if owned: button(g, "Garage", garage)
 	else: button(g, "Buy for %d" % c.price, buy).disabled = data.credits < c.price
+	button(g, "Map: " + map_name(), func(): change_map(1))
 	button(g, "Weather: " + WEATHER[data.weather], func(): change("weather", (data.weather + 1) % 3))
 	button(g, "Settings: " + PRESETS[clampi(int(data.quality), 0, PRESETS.size() - 1)], settings)
 	button(g, "Camera: " + CAM_MODES[data.cam], func(): change("cam", (int(data.cam) + 1) % CAM_MODES.size()))
