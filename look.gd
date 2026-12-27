@@ -38,14 +38,15 @@ uniform sampler2D detail : repeat_enable, filter_linear_mipmap;
 uniform sampler2D coarse : repeat_enable, filter_linear_mipmap;
 uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap;
 // 0 on the cheapest preset: the coarse layer is one texture fetch per pixel and on a
-// phone that is a real cost for a colour change you can barely see at speed.
-uniform float detail = 1.0;
+// phone that is a real cost for a colour change you can barely see at speed. Named
+// detail_layers because "detail" is already the fine-grain sampler above.
+uniform float detail_layers = 1.0;
 varying vec3 w; varying float flatness;
 void vertex() { w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; flatness = NORMAL.y; TANGENT = vec3(1,0,0); BINORMAL = vec3(0,0,1); }
 void fragment() {
 	float fine = texture(detail, w.xz * 0.32).r;
 	float mid = texture(detail, w.xz * 0.09).r;
-	float wide = detail > 0.5 ? texture(coarse, w.xz * 0.011).r : 0.5;
+	float wide = detail_layers > 0.5 ? texture(coarse, w.xz * 0.011).r : 0.5;
 	// Three scales: grit, patches, and whole hillsides changing colour. One noise
 	// lookup is what makes procedural ground read as a texture rather than as noise.
 	vec3 base = pow(COLOR.rgb, vec3(1.5)) * (0.5 + 0.55 * mid) * (0.7 + 0.55 * wide);

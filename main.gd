@@ -388,7 +388,7 @@ func apply_quality() -> void:
 	env.fog_density = [0.007, 0.0045, 0.003, 0.0022][q]
 	cam.far = [180.0, 300.0, 460.0, 620.0][q]
 	# Two shader switches that exist only for the bottom preset
-	if world.ground is ShaderMaterial: world.ground.set_shader_parameter("detail", 1.0 if q >= 1 else 0.0)
+	if world.ground is ShaderMaterial: world.ground.set_shader_parameter("detail_layers", 1.0 if q >= 1 else 0.0)
 	if env.sky != null: env.sky.sky_material.set_shader_parameter("cloud_detail", 1.0 if q >= 1 else 0.0)
 	if data.weather == 2: env.fog_density *= 3.0
 	extras.rain.amount = [90, 200, 320, 460][q]
