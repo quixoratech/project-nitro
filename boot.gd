@@ -13,6 +13,10 @@ func _ready() -> void:
 	# launch starts in safe mode by itself instead of dying the same way again.
 	var crashed: bool = last != "nothing yet" and last != "menu ok"
 	if not crashed:
+		# One frame later, not in this one: the engine is still completing the change
+		# into this scene, and a scene change requested in the same frame as the one
+		# that created it is dropped, which leaves the game on a blank screen.
+		await get_tree().process_frame
 		start(false)
 		return
 	var center := CenterContainer.new()

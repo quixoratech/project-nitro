@@ -1,10 +1,10 @@
 extends SceneTree
 # The boot scene is only a crash recovery screen now: a clean launch forwards straight
-# into the game, which means current_scene is null for a frame while the swap happens.
-# This checks the forward actually lands on the game and that the game reaches a menu.
+# into the game. This checks the forwarding actually lands, and quits with a code
+# instead of returning true, because quitting during a pending scene change takes the
+# engine down with a segfault.
 
 var f := 0
-var reached := false
 
 func _initialize() -> void:
 	DirAccess.remove_absolute("user://stage.txt")
@@ -12,16 +12,12 @@ func _initialize() -> void:
 
 func _process(_d: float) -> bool:
 	f += 1
-	if f == 90:
-		var s := current_scene
-		if s != null and s.has_method("show_menu"):
-			reached = true
-			s.show_menu("boot ok. ")
-			print("scene=%s stage=%s" % [s.name, s.stage])
-		else:
-			print("scene=%s" % (s.name if s != null else "none"))
-	# Never hang the suite: a boot that does not land is a failure, not a wait.
-	if f == 200:
-		print("boot reached the game: %s" % reached)
-		return true
+	var s := current_scene
+	if s != null and s.has_method("show_menu"):
+		print("boot landed on the game at frame %d" % f)
+		quit(0)
+		return false
+	if f > 400:
+		print("boot did not land on the game")
+		quit(1)
 	return false
