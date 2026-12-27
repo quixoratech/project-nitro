@@ -23,6 +23,7 @@ var drain := 0.35
 var wheels: Array[VehicleWheel3D] = []
 var rear_lamp: MeshInstance3D
 var beams: Array[MeshInstance3D] = []
+var glow_sprites: Array[MeshInstance3D] = []
 var half_len := 1.8
 # Seconds of hesitation before the AI pulls away, so the grid does not weld itself
 # together on the start line.
@@ -254,6 +255,17 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 		wh.add_child(r)
 		add_child(wh)
 		wheels.append(wh)
+	# A glow sprite on each lamp: at night it is what makes the headlight read as
+	# switched on rather than as a white box, and it costs one quad per lamp.
+	for x in [-1.0, 1.0]:
+		var q := QuadMesh.new()
+		q.size = Vector2(1.5, 1.5)
+		var glow := Look.soft(Color(1.0, 0.96, 0.82, 0.55), true)
+		glow.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		var gm := add_mesh(q, glow)
+		gm.position = Vector3(x * hw * 0.62, belt - 0.16, -half - 0.12)
+		gm.visible = false
+		glow_sprites.append(gm)
 	var blot := PlaneMesh.new()
 	blot.size = Vector2(s.x * 1.7, s.z * 1.35)
 	add_mesh(blot, Look.soft(Color(0, 0, 0, 0.85))).position.y = -0.12
@@ -296,6 +308,8 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 # The cone runs from the lamp (narrow end, at z = -half) forward (wide end), so it
 # is centred half a beam ahead of the front bumper.
 func show_beams(on: bool, strength := 0.16, span := 15.0) -> void:
+	for g in glow_sprites:
+		g.visible = on
 	for b in beams:
 		b.visible = on
 		if not on: continue

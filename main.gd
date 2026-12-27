@@ -41,7 +41,16 @@ var blur_amount := 0.0
 var road_mirror := SubViewport.new()
 var road_eye := Camera3D.new()
 var wet_tick := 0
+# A phone gets the low preset until it proves it can hold a better one, and the
+# tuning happens once per launch by watching the real frame rate.
+var mobile := OS.has_feature("mobile")
+var weak := OS.has_feature("mobile") or OS.get_memory_info().physical < 4000000000
+var tuned := false
+var tune_time := 0.0
+var tune_fps := 0.0
+var tune_frames := 0
 var sun := DirectionalLight3D.new()
+var fill := DirectionalLight3D.new()
 var env := Environment.new()
 var ui := CanvasLayer.new()
 var marker := MeshInstance3D.new()
@@ -93,7 +102,10 @@ func _ready() -> void:
 			InputMap.action_add_event(a, e)
 	load_save()
 	safe = FileAccess.file_exists(SAFE_FILE) and FileAccess.get_file_as_string(SAFE_FILE) == "1"
-	if data.quality < 0: data.quality = 1 if OS.has_feature("mobile") else (0 if OS.get_memory_info().physical < 5000000000 else 2)
+	# A phone starts at Low and is raised by the frame-rate check below if it can
+	# take it. Handing a phone a preset by its RAM was a guess that crashed one.
+	if data.quality < 0: data.quality = 0 if weak else 2
+	Engine.max_physics_steps_per_frame = 3
 	var sky := Sky.new()
 	sky.sky_material = Look.sky()
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
@@ -110,7 +122,16 @@ func _ready() -> void:
 	add_child(we)
 	sun.rotation_degrees = Vector3(-42, 35, 0)
 	sun.light_color = Color(1.0, 0.9, 0.75)
+	sun.shadow_enabled = true
 	add_child(sun)
+	# A second, shadowless light from the opposite side. On the presets where the sun
+	# casts no shadow the scene would otherwise be lit from one direction with nothing
+	# to shape it, which is most of what makes a mobile scene look flat.
+	fill.rotation_degrees = Vector3(-24, -145, 0)
+	fill.light_color = Color(0.62, 0.72, 0.95)
+	fill.light_energy = 0.0
+	fill.shadow_enabled = false
+	add_child(fill)
 	mark("loading world")
 	if safe:
 		env.background_mode = Environment.BG_COLOR
@@ -118,7 +139,10 @@ func _ready() -> void:
 		env.fog_enabled = false
 	world = World.new()
 	world.safe = safe
+	world.lite = weak or safe
 	add_child(world)
+	# The wet road lives on layer 3 so the road mirror cannot draw it (see extras.gd)
+	cam.cull_mask = 1 | 4
 	cam.position = Vector3(190, 25, -40)
 	add_child(cam)
 	cam.look_at(Vector3(180, 0, 30))
@@ -142,7 +166,9 @@ func _ready() -> void:
 	road_mirror.size = Vector2i(256, 144)
 	road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	road_mirror.transparent_bg = false
-	road_eye.cull_mask = cam.cull_mask
+	# Layer 1 only, on purpose: the road itself lives on layer 3 so this camera never
+	# draws the surface whose shader reads this camera's texture
+	road_eye.cull_mask = 1
 	road_mirror.add_child(road_eye)
 	add_child(road_mirror)
 	add_child(ui)
@@ -356,6 +382,10 @@ func apply_quality() -> void:
 	env.tonemap_white = 1.0
 	env.fog_height_density = 0.0 if safe else 0.025
 	env.fog_sky_affect = 0.25
+	# Fill light only where the sun does not cast: it stands in for the shadowing
+	# that shapes the scene on the cheaper presets.
+	fill.light_energy = 0.0 if safe else [0.3, 0.24, 0.12, 0.08][q]
+	fill.light_color = [Color(0.62, 0.72, 0.95), Color(0.95, 0.72, 0.5), Color(0.35, 0.45, 0.85)][clampi(int(data.tod), 0, 2)]
 	# Headlight beams only when the air is dark or thick enough to show them, and
 	# longer and brighter on the presets that can afford the fill rate.
 	if is_instance_valid(player):
@@ -472,7 +502,7 @@ func reset_profile() -> void:
 	for path in [SAVE, SAVE_BAK, SAVE_TMP, GHOST, STAGE]:
 		DirAccess.remove_absolute(path)
 	data = fresh_data()
-	if data.quality < 0: data.quality = 1 if OS.has_feature("mobile") else (0 if OS.get_memory_info().physical < 5000000000 else 2)
+	if data.quality < 0: data.quality = 0 if weak else 2
 	confirm_reset = false
 	save()
 	apply_quality()
@@ -702,6 +732,9 @@ func start() -> void:
 			probe.update_mode = ReflectionProbe.UPDATE_ONCE
 			probe.box_projection = true
 			probe.intensity = 0.8
+			# A single cube bake, not a per-frame render: cheap enough to keep on a
+			# phone once it has been tuned up to High, and it is what stops the paint
+			# looking like flat plastic.
 			probe.visible = not safe and int(data.quality) >= 2
 			c.add_child(probe)
 		c.freeze = true
@@ -818,6 +851,25 @@ func _physics_process(dt: float) -> void:
 	if time < 1.0 and tick + 1 != beep_at:
 		beep_at = tick + 1
 		sound.shot("beep" if tick > 0 else "coin")
+	# One preset step in either direction, once per launch, after a few seconds of
+	# real racing. Dynamic resolution handles dips; this handles a phone that was
+	# simply given the wrong preset, without asking the player to guess.
+	if not tuned and time > 4.0:
+		tune_time += dt
+		tune_fps += fps
+		tune_frames += 1
+		if tune_time > 4.0:
+			tuned = true
+			var avg: float = tune_fps / maxf(1.0, float(tune_frames))
+			var q: int = clampi(int(data.quality), 0, 3)
+			var step := 0
+			if avg < 26.0 and q > 0: step = -1
+			elif avg > 52.0 and q < (2 if mobile else 3): step = 1
+			if step != 0:
+				data.quality = clampi(q + step, 0, 3)
+				save()
+				apply_quality()
+				print("quality %d -> %d at %.0f fps" % [q, data.quality, avg])
 	# Dynamic resolution: if the device cannot hold a playable rate, give up 3D
 	# resolution rather than the preset. Far less visible than dropping detail, and
 	# it is what keeps the frame rate up on a phone the preset was too generous for.
@@ -876,7 +928,9 @@ func update_wet() -> void:
 		return
 	var want: float = 1.0 if data.weather == 1 else (0.5 if data.weather == 2 else 0.15)
 	var q: int = clampi(int(data.quality), 0, 3)
-	var mirrored: bool = q >= 2 and want > 0.25
+	# Never on a phone: it is a second render of the scene, and it is the one effect
+	# that can reset a mobile driver. Wet paint and puddles stay.
+	var mirrored: bool = q >= 2 and want > 0.25 and not mobile
 	extras.wet(want > 0.2, road_mirror.get_texture(), want, [0.0, 0.3, 0.5, 0.7][q])
 	if not mirrored:
 		road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
