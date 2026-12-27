@@ -15,6 +15,8 @@ func _physics_process(_d: float) -> bool:
 			mid = -999.0
 			m.mode = 3
 			m.start()
+			# The ignition is a button in the game; automation presses it directly
+			if is_instance_valid(m.player): m.player.engine = true
 		if f == s + 200:
 			var w = m.world
 			var a: Vector3 = w.track_point(w.ENDS[i])

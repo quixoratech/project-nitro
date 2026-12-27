@@ -13,16 +13,22 @@ func _physics_process(_d: float) -> bool:
 		if f == s:
 			m.mode = 5 + k
 			m.start()
+			# The ignition is a button in the game; automation presses it directly
+			if is_instance_valid(m.player): m.player.engine = true
 		if f > s + 200 and f < s + 500 and f % 20 == 0 and m.racing:
 			m.player.position = m.targets[m.leg] + Vector3.UP * 1.5
 		if f == s + 510: print("mode %d: racing=%s flags=%d/%d credits=%d" % [m.mode, m.racing, m.leg, m.targets.size(), m.data.credits])
 	if f == 1205:
 		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 		m.remaining = 0.1
 	if f == 1420:
 		print("timeout: racing=%s credits=%d" % [m.racing, m.data.credits])
 		m.mode = 3
 		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 	if f == 1700:
 		m.player.position = Vector3(60, 8, 20)
 		Input.action_press("reset")

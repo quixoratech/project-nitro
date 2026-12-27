@@ -16,3 +16,4 @@
 *.res binary
 *.jks binary
 *.keystore binary
+*.p12 binary

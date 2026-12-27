@@ -8,7 +8,7 @@ config_version=5
 [application]
 
 config/name="Project Nitro"
-config/version="1.2"
+config/version="1.3"
 config/icon="res://icon.png"
 run/main_scene="res://boot.tscn"
 ; The Android back button is handled in main.gd (it leaves the race instead of
@@ -51,6 +51,14 @@ drift={
 "events": []
 }
 reset={
+"deadzone": 0.2,
+"events": []
+}
+start_engine={
+"deadzone": 0.2,
+"events": []
+}
+camera={
 "deadzone": 0.2,
 "events": []
 }

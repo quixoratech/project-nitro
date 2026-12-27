@@ -29,6 +29,8 @@ func _physics_process(_d: float) -> bool:
 		m.data.level = run % 3
 		m.apply_quality()
 		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 		Input.action_press("gas")
 	if step == 250: m.player.position = m.world.track_point(m.extras.WATER_A) + Vector3.UP
 	if step == 320: m.player.linear_velocity += Vector3(20, 0, 0)

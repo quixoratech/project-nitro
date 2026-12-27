@@ -6,9 +6,57 @@ const RES := 12
 const LOD_AT := 120.0
 const LOD_FADE := 14.0
 const ROAD := 8.0
-const AMP := [7.0, 30.0, 10.0, 2.0] # desert, alpine, valley, neon city
-const GRIP := [0.7, 0.65, 0.8, 0.95]
-const GROUND := [Color(0.76,0.6,0.35), Color(0.42,0.43,0.47), Color(0.2,0.45,0.18), Color(0.1,0.1,0.16)]
+# Four circuits from one generator. Each map changes the radius and the two
+# harmonics that shape the ring, so the corners are in different places and the lap
+# is a different drive, not the same road with a different filter on it. It also
+# changes the terrain height, the grip, the ground, what is scattered and whether
+# there is a city at all.
+const MAPS := [
+	{
+		"name": "Neon City", "r0": 180.0, "h1": [30.0, 3.0, 0.0], "h2": [0.0, 5.0, 0.0],
+		"amp": [7.0, 30.0, 10.0, 2.0], "grip": [0.7, 0.65, 0.8, 0.95],
+		"ground": [Color(0.76, 0.6, 0.35), Color(0.42, 0.43, 0.47), Color(0.2, 0.45, 0.18), Color(0.1, 0.1, 0.16)],
+		"city": true, "trees": 9, "grass": 2400, "sand": Color(0.38, 0.29, 0.2),
+		"mist": Color(0.42, 0.42, 0.46),
+	},
+	{
+		"name": "Sunset Coast", "r0": 196.0, "h1": [24.0, 2.0, 0.5], "h2": [14.0, 5.0, 1.2],
+		"amp": [5.0, 26.0, 9.0, 2.0], "grip": [0.74, 0.68, 0.8, 0.9],
+		"ground": [Color(0.82, 0.7, 0.46), Color(0.52, 0.46, 0.4), Color(0.24, 0.42, 0.2), Color(0.12, 0.12, 0.14)],
+		"city": true, "trees": 7, "grass": 1600, "sand": Color(0.5, 0.4, 0.26),
+		"mist": Color(0.62, 0.44, 0.36),
+	},
+	{
+		"name": "Alpine Pass", "r0": 168.0, "h1": [34.0, 4.0, 0.2], "h2": [10.0, 7.0, 0.9],
+		"amp": [9.0, 34.0, 12.0, 2.0], "grip": [0.66, 0.58, 0.74, 0.9],
+		"ground": [Color(0.62, 0.58, 0.48), Color(0.46, 0.5, 0.56), Color(0.3, 0.4, 0.3), Color(0.14, 0.15, 0.18)],
+		"city": false, "trees": 13, "grass": 1500, "sand": Color(0.34, 0.3, 0.26),
+		"mist": Color(0.6, 0.66, 0.74),
+	},
+	{
+		"name": "Desert Canyon", "r0": 205.0, "h1": [26.0, 3.0, 1.0], "h2": [9.0, 6.0, 0.3],
+		"amp": [13.0, 22.0, 7.0, 2.0], "grip": [0.68, 0.7, 0.8, 0.9],
+		"ground": [Color(0.8, 0.56, 0.32), Color(0.66, 0.44, 0.28), Color(0.55, 0.42, 0.24), Color(0.16, 0.14, 0.13)],
+		"city": false, "trees": 4, "grass": 900, "sand": Color(0.46, 0.32, 0.2),
+		"mist": Color(0.72, 0.55, 0.4),
+	},
+]
+# Chosen by main.gd before this node enters the tree
+var map_id := 0
+var r0 := 180.0
+var h1_a := 30.0
+var h1_k := 3.0
+var h1_p := 0.0
+var h2_a := 0.0
+var h2_k := 5.0
+var h2_p := 0.0
+var amps := [7.0, 30.0, 10.0, 2.0]
+var grips := [0.7, 0.65, 0.8, 0.95]
+var grounds := [Color(0.76, 0.6, 0.35), Color(0.42, 0.43, 0.47), Color(0.2, 0.45, 0.18), Color(0.1, 0.1, 0.16)]
+var sand_col := Color(0.38, 0.29, 0.2)
+var with_city := true
+var trees_per := 9
+var grass_count := 2400
 var noise := FastNoiseLite.new()
 var safe := false
 var ground: Material
@@ -18,10 +66,28 @@ var city_mat: ShaderMaterial
 var lite := false
 var chunks: Array[MeshInstance3D] = []
 
-func track_r(a: float) -> float: return 180.0 + 30.0 * sin(3.0 * a)
+func theme(i: int) -> Dictionary: return MAPS[clampi(i, 0, MAPS.size() - 1)]
+
+# Called from _ready before anything is generated, so every consumer of track_r()
+# (terrain, road, city, AI, minimap) agrees on the shape.
+func apply_map() -> void:
+	var m: Dictionary = theme(map_id)
+	r0 = float(m.r0)
+	h1_a = float(m.h1[0]); h1_k = float(m.h1[1]); h1_p = float(m.h1[2])
+	h2_a = float(m.h2[0]); h2_k = float(m.h2[1]); h2_p = float(m.h2[2])
+	amps = m.amp
+	grips = m.grip
+	grounds = m.ground
+	sand_col = m.sand
+	with_city = bool(m.city)
+	trees_per = int(m.trees) if not lite else maxi(3, int(m.trees) * 2 / 3)
+	grass_count = int(m.grass) if not lite else int(int(m.grass) / 2)
+
+func track_r(a: float) -> float:
+	return r0 + h1_a * sin(h1_k * a + h1_p) + h2_a * sin(h2_k * a + h2_p)
 func base(a: float) -> float: return 4.0 * sin(2.0 * a)
 func region(p: Vector3) -> int: return int(fposmod(atan2(p.z, p.x), TAU) / (TAU / 4.0)) % 4
-func region_grip(p: Vector3) -> float: return GRIP[region(p)]
+func region_grip(p: Vector3) -> float: return grips[region(p)]
 func road_dist(p: Vector3) -> float: return absf(Vector2(p.x, p.z).length() - track_r(atan2(p.z, p.x)))
 func track_point(a: float) -> Vector3: return Vector3(cos(a) * track_r(a), base(a), sin(a) * track_r(a))
 
@@ -29,7 +95,7 @@ func height(x: float, z: float) -> float:
 	var a := atan2(z, x)
 	var s := fposmod(a, TAU) / (TAU / 4.0)
 	var i := int(s) % 4
-	var amp := lerpf(AMP[i], AMP[(i + 1) % 4], smoothstep(0.7, 1.0, s - floorf(s)))
+	var amp := lerpf(amps[i], amps[(i + 1) % 4], smoothstep(0.7, 1.0, s - floorf(s)))
 	var rad := Vector2(x, z).length()
 	var h := base(a) * smoothstep(0.0, 90.0, rad) + noise.get_noise_2d(x, z) * amp * smoothstep(ROAD + 2.0, 50.0, absf(rad - track_r(a)))
 
@@ -45,9 +111,9 @@ func side_dist(p: Vector2, e: float) -> float:
 
 func color_at(p: Vector3) -> Color:
 	var i := region(p)
-	if road_dist(p) < ROAD: return Color(0.38, 0.29, 0.2) if i == 0 else Color(0.1, 0.1, 0.12)
+	if road_dist(p) < ROAD: return sand_col if i == 0 else Color(0.1, 0.1, 0.12)
 	if i == 1 and p.y > 6.0: return Color(0.92, 0.94, 0.98)
-	return GROUND[i].darkened(absf(noise.get_noise_2d(p.z * 3.0, p.x * 3.0)) * 0.4)
+	return grounds[i].darkened(absf(noise.get_noise_2d(p.z * 3.0, p.x * 3.0)) * 0.4)
 
 func mat(c: Color, unshaded := false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -64,6 +130,7 @@ func solid(body: StaticBody3D, xf: Transform3D, size: Vector3) -> void:
 	body.add_child(c)
 
 func _ready() -> void:
+	apply_map()
 	noise.seed = 7
 	noise.frequency = 0.015
 	ground = mat(Color.WHITE) if safe else Look.terrain()
@@ -95,9 +162,10 @@ func _ready() -> void:
 			# kills the app: that is a crash with no error in it.
 			if built % 8 == 0: await get_tree().process_frame
 	if not safe: scatter()
-	if not safe: city()
+	if not safe and with_city: city()
 	tunnel()
 	if not safe: grass()
+	border()
 
 func terrain(cx: int, cz: int, res: int, mid: Vector3) -> MeshInstance3D:
 	var st := SurfaceTool.new()
@@ -163,7 +231,7 @@ func city() -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
 	var pal := [Color(0.52, 0.54, 0.6), Color(0.63, 0.59, 0.52), Color(0.44, 0.48, 0.56), Color(0.7, 0.66, 0.6), Color(0.47, 0.5, 0.54)]
-	var per := 6 if lite else 9
+	var per := maxi(3, int(trees_per))
 	var tops: Array[Transform3D] = []
 	for v in 7:
 		var mesh: ArrayMesh = Look.building(v)
@@ -245,14 +313,14 @@ func grass() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = st.commit()
-	mm.instance_count = 1200 if lite else 2400
+	mm.instance_count = clampi(int(grass_count), 300, 3000)
 	var rng := RandomNumberGenerator.new()
 	# Fixed seed: the world has to look the same on every launch, otherwise visual
 	# and performance checks cannot be reproduced.
 	rng.seed = 11
 	for n in mm.instance_count:
 		var a := n * TAU / float(mm.instance_count)
-		var r := track_r(a) + (1.0 if n % 2 else -1.0) * rng.randf_range(8.6, 20.0)
+		var r := track_r(a) + (1.0 if n % 2 else -1.0) * rng.randf_range(12.4, 24.0)
 		var p := Vector3(cos(a) * r, 0, sin(a) * r)
 		p.y = height(p.x, p.z)
 		var i := region(p)
@@ -291,3 +359,73 @@ func tunnel() -> void:
 		lamp.material_override = mat(Color(1.0, 0.7, 0.3), true)
 		lamp.position = p + Vector3.UP * 6.8
 		add_child(lamp)
+
+# The edge of the map. A ring of jersey barriers follows the outside of the road at
+# a fixed distance, so it is always where the player can see it, and every segment is
+# one static box: eighty-one of them cost less than a single car's collision hull.
+# Without this the playable zone simply ended in open terrain and a player who drove
+# far enough fell off the edge of the generated world.
+const EDGE_OUT := 42.0
+
+func edge_r(a: float) -> float: return track_r(a) + EDGE_OUT
+
+func border() -> void:
+	var body := StaticBody3D.new()
+	add_child(body)
+	var segs := 81
+	# One barrier segment, 1 m long on Z: foot, waist and cap, then a reflective band.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(st, Vector3(0, 0.30, 0), Vector3(0.62, 0.60, 1.0), Color(0.68, 0.68, 0.7))
+	Look.hull(st, Vector3(0, 0.78, 0), Vector3(0.41, 0.42, 1.0), Color(0.62, 0.62, 0.65))
+	Look.hull(st, Vector3(0, 1.02, 0), Vector3(0.5, 0.1, 1.0), Color(0.54, 0.54, 0.57))
+	var base := st.commit()
+	var band := SurfaceTool.new()
+	band.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(band, Vector3(0, 0.62, 0), Vector3(0.46, 0.16, 0.34), Color(1.0, 0.62, 0.1))
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = base
+	mm.instance_count = segs
+	var band_mm := MultiMesh.new()
+	band_mm.transform_format = MultiMesh.TRANSFORM_3D
+	band_mm.use_colors = true
+	band_mm.mesh = band.commit()
+	band_mm.instance_count = segs
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31337
+	for n in segs:
+		var a: float = n * TAU / float(segs)
+		var b: float = (n + 1) * TAU / float(segs)
+		var p := Vector3(cos(a) * edge_r(a), 0, sin(a) * edge_r(a))
+		var q := Vector3(cos(b) * edge_r(b), 0, sin(b) * edge_r(b))
+		var mid := (p + q) * 0.5
+		var span: float = p.distance_to(q) * 1.06
+		var flat := Vector3(q.x - p.x, 0, q.z - p.z).normalized()
+		if flat == Vector3.ZERO: flat = Vector3.RIGHT
+		var basis := Basis.looking_at(flat, Vector3.UP)
+		mid.y = height(mid.x, mid.z) - 0.15
+		# Basis columns are the local axes, so scaling the Z column stretches the
+		# barrier segment along the wall without touching its width or height.
+		var xf := Transform3D(Basis(basis.x, basis.y, basis.z * span), mid)
+		mm.set_instance_transform(n, xf)
+		mm.set_instance_color(n, Color(0.86, 0.86, 0.88) * rng.randf_range(0.9, 1.08))
+		band_mm.set_instance_transform(n, Transform3D(basis, mid + Vector3.UP * 0.0))
+		# Alternate the band so the edge reads as a marking rather than a fence
+		band_mm.set_instance_color(n, Color(1.0, 0.62, 0.1) if n % 2 == 0 else Color(0.9, 0.9, 0.92))
+		solid(body, Transform3D(basis, mid + Vector3.UP * 1.2), Vector3(0.7, 2.6, span))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = Look.stone()
+	add_child(mmi)
+	var bandmi := MultiMeshInstance3D.new()
+	bandmi.multimesh = band_mm
+	bandmi.material_override = Look.neon()
+	bandmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bandmi)
+
+# How far from the centre of the map anything drivable may be. Used by car.gd as a
+# last-resort clamp, so even a physics glitch cannot put a car outside the ring.
+func out_of_bounds(p: Vector3) -> bool:
+	return Vector2(p.x, p.z).length() > edge_r(atan2(p.z, p.x)) + 2.5

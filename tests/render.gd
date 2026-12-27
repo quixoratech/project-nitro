@@ -29,6 +29,11 @@ func _process(_d: float) -> bool:
 		m.data.tod = 2
 		m.apply_quality()
 		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
+		# The engine is a button in the game; the check drives with the throttle only
+		m.player.start_engine()
+		m.player.engine = true
 		m.time = 1.0
 	if f > 45 and f < 125:
 		Input.action_press("gas")

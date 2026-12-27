@@ -19,7 +19,10 @@ func _initialize() -> void:
 
 func _physics_process(_d: float) -> bool:
 	f += 1
-	if f == 2: m.start()
+	if f == 2:
+		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 	if f == 200:
 		from = m.player.global_position
 		Input.action_press("gas")

@@ -35,19 +35,32 @@ static func shader(code: String, params := {}) -> ShaderMaterial:
 static func terrain() -> ShaderMaterial:
 	return shader("""shader_type spatial;
 uniform sampler2D detail : repeat_enable, filter_linear_mipmap;
+uniform sampler2D coarse : repeat_enable, filter_linear_mipmap;
 uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap;
 varying vec3 w; varying float flatness;
 void vertex() { w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; flatness = NORMAL.y; TANGENT = vec3(1,0,0); BINORMAL = vec3(0,0,1); }
 void fragment() {
-	float a = texture(detail, w.xz * 0.09).r;
-	float b = texture(detail, w.xz * 0.013).r;
-	vec3 base = pow(COLOR.rgb, vec3(1.6)) * (0.45 + 0.7 * a) * (0.75 + 0.5 * b);
-	vec3 rock = vec3(0.16, 0.13, 0.11) * (0.5 + a);
-	ALBEDO = mix(base, rock, smoothstep(0.06, 0.2, 1.0 - flatness));
+	float fine = texture(detail, w.xz * 0.32).r;
+	float mid = texture(detail, w.xz * 0.09).r;
+	float wide = texture(coarse, w.xz * 0.011).r;
+	// Three scales: grit, patches, and whole hillsides changing colour. One noise
+	// lookup is what makes procedural ground read as a texture rather than as noise.
+	vec3 base = pow(COLOR.rgb, vec3(1.5)) * (0.5 + 0.55 * mid) * (0.7 + 0.55 * wide);
+	base *= 0.86 + 0.28 * fine;
+	// Damp, darker ground where the wide noise dips: reads as shadow and drainage
+	base *= mix(0.82, 1.06, smoothstep(0.3, 0.7, wide));
+	// Rock on slopes, banded by height, which is what a cliff face looks like
+	vec3 rock = mix(vec3(0.17, 0.15, 0.13), vec3(0.3, 0.27, 0.24), fine);
+	rock *= 0.7 + 0.5 * sin(w.y * 0.35 + wide * 6.0) * 0.5 + 0.25;
+	float steep = 1.0 - flatness;
+	ALBEDO = mix(base, rock, smoothstep(0.2, 0.55, steep));
 	NORMAL_MAP = texture(bump, w.xz * 0.11).rgb;
-	NORMAL_MAP_DEPTH = 1.2;
-	ROUGHNESS = 0.75 + 0.25 * a;
-}""", {"detail": noise(0.03), "bump": noise(0.02, true)})
+	NORMAL_MAP_DEPTH = mix(0.8, 1.5, steep);
+	ROUGHNESS = mix(0.95, 0.68, steep);
+	SPECULAR = mix(0.16, 0.42, steep);
+	// A touch of sky bounce on flat ground so the sand and grass are not flat lit
+	EMISSION = COLOR.rgb * 0.03;
+}""", {"detail": noise(0.03), "coarse": noise(0.008), "bump": noise(0.02, true)})
 
 static func paint(c: Color) -> ShaderMaterial:
 	return shader("""shader_type spatial;
@@ -255,6 +268,7 @@ uniform float floor_h = 3.5;
 uniform float pane_w = 3.2;
 uniform float lit_ratio = 0.5;
 uniform float night = 0.25;
+uniform float shop_h = 4.6;
 uniform vec3 glass : source_color = vec3(0.055, 0.075, 0.105);
 varying vec3 lp;
 varying vec3 tint;
@@ -281,10 +295,29 @@ void fragment() {
 	vec3 wall = tint * (0.86 + 0.22 * wall_n);
 	vec3 pane = mix(glass, glass * 1.8, wall_n);
 	vec3 warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.72, 0.85, 1.0), step(0.6, hash(id + 23.0)));
-	ALBEDO = mix(wall, pane, win);
+	// Floor slabs: a darker horizontal band at the bottom of every storey. This is
+	// the strongest cue that a facade is floors stacked, not a painted grid.
+	float slab = 1.0 - smoothstep(0.02, 0.06, cell.y);
+	float grime = 1.0 - 0.25 * smoothstep(0.55, 0.95, hash(vec2(id.x, 0.5) + 3.0)) * (1.0 - cell.y);
+	ALBEDO = mix(wall * grime, pane, win) * (1.0 - slab * 0.22);
 	METALLIC = mix(0.04, 0.9, win);
-	ROUGHNESS = mix(0.92, 0.06, win);
+	ROUGHNESS = mix(0.92, 0.06, win) + slab * 0.1;
 	EMISSION = warm * win * lit * (0.35 + 1.9 * night) * (0.6 + 0.8 * wall_n);
+	// Ground floor: taller shopfront panes, brighter glow, a plinth of stone.
+	float shop = 1.0 - step(shop_h, lp.y);
+	vec2 sg = vec2(u / (pane_w * 1.7), lp.y / shop_h);
+	vec2 scell = fract(sg);
+	float sw = smoothstep(0.1, 0.14, scell.x) * (1.0 - smoothstep(0.86, 0.9, scell.x))
+	         * smoothstep(0.16, 0.2, scell.y) * (1.0 - smoothstep(0.9, 0.94, scell.y));
+	sw *= (1.0 - up) * shop;
+	vec3 shoplight = mix(vec3(1.0, 0.82, 0.5), vec3(0.7, 0.9, 1.0), step(0.62, hash(floor(sg) + 17.0)));
+	ALBEDO = mix(ALBEDO, pane * 1.35, sw);
+	METALLIC = mix(METALLIC, 0.85, sw);
+	ROUGHNESS = mix(ROUGHNESS, 0.08, sw);
+	EMISSION = mix(EMISSION, shoplight * (0.5 + 2.4 * night), sw * step(0.35, hash(floor(sg) + 7.0)));
+	// A stone plinth under the glazing, so the building meets the pavement
+	float plinth = 1.0 - step(0.7, lp.y);
+	ALBEDO = mix(ALBEDO, vec3(0.24, 0.23, 0.22), plinth * (1.0 - up));
 }""", {"night": night})
 	return m
 
@@ -298,9 +331,11 @@ static func hull(st: SurfaceTool, at: Vector3, size: Vector3, col := Color.WHITE
 		tri(st, c[f[0]], c[f[1]], c[f[2]], at, col)
 		tri(st, c[f[0]], c[f[2]], c[f[3]], at, col)
 
-# A building is a shaft, two or three set-back tiers, a cornice on each and a
-# plant room on the roof. The proportions differ per variant, so a street of them
-# reads as a skyline instead of a row of identical cubes.
+# A building is a glazed shopfront under a canopy, then two or three set-back tiers
+# with a cornice on each, balconies on the taller ones, and a roof with a tank, an
+# air-conditioning bank and a stair head. Every one of those is a 12-triangle hull,
+# instanced, so the whole street costs a handful of draw calls: what a car passes at
+# speed reads from silhouette and shadow, not from polygons.
 static func building(kind: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -310,23 +345,49 @@ static func building(kind: int) -> ArrayMesh:
 	var w: float = sizes[kind % sizes.size()][0]
 	var h: float = sizes[kind % sizes.size()][1]
 	var d: float = w * rng.randf_range(0.72, 1.32)
+	var stone := Color(0.3, 0.29, 0.28)
+	var dark := Color(0.16, 0.16, 0.18)
+	var shop: float = 4.6
+	# Ground floor: plinth, glazing, a canopy over the pavement on both long faces and
+	# a sign band above the canopy. The shader turns the glazing box into panes.
+	hull(st, Vector3(0, 0.35, 0), Vector3(w + 0.5, 0.7, d + 0.5), stone)
+	hull(st, Vector3(0, shop * 0.5 + 0.35, 0), Vector3(w, shop - 0.7, d), Color(0.34, 0.34, 0.36))
+	for side in [1.0, -1.0]:
+		hull(st, Vector3(0, shop - 0.25, side * (d * 0.5 + 0.9)), Vector3(w + 1.4, 0.28, 2.2), dark)
+		hull(st, Vector3(0, shop + 0.15, side * (d * 0.5 + 0.06)), Vector3(w * 0.62, 0.62, 0.18), Color(1.0, 0.78, 0.42))
+		# Pilasters framing the shopfront
+		for x in [-1.0, 1.0]:
+			hull(st, Vector3(x * w * 0.5, shop * 0.5, side * (d * 0.5 + 0.03)), Vector3(0.5, shop - 0.5, 0.12), stone)
 	var tiers := 2 + kind % 3
-	var y := 0.0
+	var y: float = shop
 	var cw := w
 	var cd := d
 	for t in tiers:
 		var th: float = h / tiers * rng.randf_range(0.82, 1.18)
 		hull(st, Vector3(0, y + th * 0.5, 0), Vector3(cw, th, cd))
 		# Cornice: a lip at the top of every tier, the thing that sells the scale
-		hull(st, Vector3(0, y + th + 0.22, 0), Vector3(cw + 0.7, 0.44, cd + 0.7))
+		hull(st, Vector3(0, y + th + 0.22, 0), Vector3(cw + 0.7, 0.44, cd + 0.7), stone)
+		# Balconies on the first tier: a slab and a rail every storey
+		if t == 1 and cw > 9.0:
+			var rows: int = mini(4, int(th / 3.6))
+			for r in rows:
+				var by: float = y + 2.4 + r * 3.6
+				if by > y + th - 1.0: break
+				for side in [1.0, -1.0]:
+					hull(st, Vector3(0, by, side * (cd * 0.5 + 0.55)), Vector3(cw * 0.82, 0.16, 1.1), Color(0.44, 0.44, 0.46))
+					hull(st, Vector3(0, by + 0.5, side * (cd * 0.5 + 1.05)), Vector3(cw * 0.82, 0.9, 0.08), Color(0.22, 0.24, 0.26))
 		y += th + 0.44
 		cw = maxf(cw * rng.randf_range(0.68, 0.88), 4.0)
 		cd = maxf(cd * rng.randf_range(0.68, 0.88), 4.0)
-	# Plant room and parapet on the roof
-	hull(st, Vector3(0, y + 0.9, 0), Vector3(cw * 0.62, 1.8, cd * 0.62))
-	var mast := rng.randf() < 0.6
-	if mast:
-		hull(st, Vector3(cw * 0.2, y + 1.8 + 3.0, -cd * 0.2), Vector3(0.3, 6.0, 0.3))
+	# Roof: parapet, plant room, a water tank and an air-conditioning bank
+	for side in [1.0, -1.0]:
+		hull(st, Vector3(0, y + 0.5, side * cd * 0.5), Vector3(cw + 0.3, 1.0, 0.3), stone)
+		hull(st, Vector3(side * cw * 0.5, y + 0.5, 0), Vector3(0.3, 1.0, cd + 0.3), stone)
+	hull(st, Vector3(0, y + 1.15, 0), Vector3(cw * 0.34, 2.3, cd * 0.3), Color(0.46, 0.45, 0.43))
+	hull(st, Vector3(cw * 0.26, y + 1.0, -cd * 0.24), Vector3(2.4, 2.0, 1.8), Color(0.5, 0.5, 0.52))
+	hull(st, Vector3(-cw * 0.24, y + 0.9, cd * 0.16), Vector3(1.8, 1.8, 1.8), Color(0.34, 0.32, 0.3))
+	if rng.randf() < 0.6:
+		hull(st, Vector3(cw * 0.2, y + 1.8 + 3.0, -cd * 0.2), Vector3(0.3, 6.0, 0.3), dark)
 	return st.commit()
 
 # Emissive strips for the neon quarter: signs and window bands, kept small and

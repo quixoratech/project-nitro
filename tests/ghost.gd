@@ -14,12 +14,16 @@ func _physics_process(_d: float) -> bool:
 	if f == 3:
 		m.mode = 1
 		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 		m.player.ai = true
 	if f > 3 and run == 0 and not m.racing:
 		print("first trial: best=%.1f samples=%d" % [m.data.best_trial, m.rec.size()])
 		run = 1
 		start = f
 		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 	if run == 1 and f == start + 600:
 		print("second trial: ghost_visible=%s ghost_from_start=%.0f" % [m.ghost.visible, m.ghost.position.distance_to(m.world.track_point(-0.04))])
 		m.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
