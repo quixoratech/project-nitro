@@ -82,6 +82,9 @@ jobs:
             echo "keystore/release_user=\"$user\""
             echo "keystore/release_password=\"$pass\""
           } >> export_presets.cfg
+          echo "::add-mask::$pass"
+          echo "KS_USER=$user" >> "$GITHUB_ENV"
+          echo "KS_PASS=$pass" >> "$GITHUB_ENV"
           echo "user=$user" >> "$GITHUB_OUTPUT"
 
       - name: Point the exporter at the SDK and the JDK
@@ -114,7 +117,31 @@ jobs:
           ls -la ProjectNitro.apk
           test -s ProjectNitro.apk
 
-      - name: Check the APK is signed and complete
+      # Godot's exporter produced a v3-only signature, and Android 8 and older do not
+      # read v3: the phone answers INSTALL_PARSE_FAILED_NO_CERTIFICATES while
+      # apksigner happily reports a signer. Align, sign with every scheme, then prove
+      # the schemes are there instead of assuming it.
+      - name: Sign the APK with v1, v2 and v3
+        run: |
+          set -e
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/zipalign" -p -f 4 ProjectNitro.apk aligned.apk
+          mv aligned.apk ProjectNitro.apk
+          "$bt/apksigner" sign \
+            --ks ci-release.jks --ks-key-alias "$KS_USER" \
+            --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --min-sdk-version 21 ProjectNitro.apk
+          report="$("$bt/apksigner" verify --verbose --min-sdk-version 21 ProjectNitro.apk)"
+          echo "$report" | head -20
+          echo "::notice title=APK signature schemes::$(echo "$report" | grep -E 'Verified using v[0-9]' | tr '\n' ' ')"
+          echo "$report" | grep -q 'Verified using v1 scheme (JAR signing): true' || {
+            echo "::error title=no v1 signature::Android 6 and older will refuse this APK"; exit 1; }
+          echo "$report" | grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' || {
+            echo "::error title=no v2 signature::Android 7 and 8 will refuse this APK"; exit 1; }
+          unzip -l ProjectNitro.apk | grep -E 'META-INF/.*\.(RSA|SF)' | head -3
+
+      - name: Check the APK is complete
         run: |
           set -e
           unzip -l ProjectNitro.apk | grep -E "lib/(arm64-v8a|armeabi-v7a)/libgodot" | head -4
@@ -122,13 +149,17 @@ jobs:
             echo "::error title=apk contents::tests or signing material ended up in the APK"
             exit 1
           fi
-          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
-          certs="$("$apksigner" verify --print-certs ProjectNitro.apk | head -4 | tr '\n' ' ' | cut -c1-600)"
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          certs="$("$bt/apksigner" verify --print-certs ProjectNitro.apk | head -4 | tr '\n' ' ' | cut -c1-600)"
           echo "::notice title=APK certificate::$certs"
+          sha="$(sha256sum ProjectNitro.apk | cut -d' ' -f1)"
+          echo "SHA256=$sha" >> "$GITHUB_ENV"
+          echo "$sha  ProjectNitro.apk" > ProjectNitro.apk.sha256
+          echo "::notice title=APK checksum::$sha  ($(stat -c%s ProjectNitro.apk) bytes)"
 
           # Notices, not assertions: the point is being able to see an APK nobody can
           # download and open by hand.
-          aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          aapt2="$bt/aapt2"
           badging="$("$aapt2" dump badging ProjectNitro.apk \
             | grep -E "^package:|^sdkVersion:|^targetSdkVersion:|^native-code:|^application-label:" \
             | tr '\n' ' ' | cut -c1-500)"
@@ -141,7 +172,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ProjectNitro-apk
-          path: ProjectNitro.apk
+          path: |
+            ProjectNitro.apk
+            ProjectNitro.apk.sha256
           if-no-files-found: error
 
       - name: Publish to the latest-build release
@@ -157,6 +190,8 @@ jobs:
           fi
           gh release view latest-build >/dev/null 2>&1 || \
             gh release create latest-build --title "Latest APK build" --notes "$note"
-          gh release upload latest-build ProjectNitro.apk --clobber
+          note="$note
+          SHA-256: \`$SHA256\`  ($(stat -c%s ProjectNitro.apk) bytes, signed v1+v2+v3 for Android 5 and up)"
+          gh release upload latest-build ProjectNitro.apk ProjectNitro.apk.sha256 --clobber
           gh release edit latest-build --notes "$note"
           echo "### Download: https://github.com/${GITHUB_REPOSITORY}/releases/download/latest-build/ProjectNitro.apk" >> "$GITHUB_STEP_SUMMARY"
