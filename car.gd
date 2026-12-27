@@ -187,14 +187,14 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 		for z in [-half * 0.12, half * 0.34]:
 			Look.hull(shell, Vector3(x * (hw + 0.005), belt - 0.16, z), Vector3(0.03, 0.34, 0.04), seam)
 		# Side vent behind the front wheel: three slats
-		for k in 3:
-			Look.hull(shell, Vector3(x * (hw + 0.006), belt - 0.1 - k * 0.075, -half * 0.34), Vector3(0.04, 0.05, 0.42), seam)
+		for slat in 3:
+			Look.hull(shell, Vector3(x * (hw + 0.006), belt - 0.1 - slat * 0.075, -half * 0.34), Vector3(0.04, 0.05, 0.42), seam)
 	# Front bumper intakes
 	for x in [-1.0, 1.0]:
 		Look.hull(shell, Vector3(x * hw * 0.52, 0.5, -half - 0.01), Vector3(hw * 0.5, 0.3, 0.12), trim)
 	# Rear diffuser: five fins under the tail
-	for k in 5:
-		Look.hull(shell, Vector3((k - 2) * hw * 0.34, 0.3, half * 0.94), Vector3(0.05, 0.22, 0.5), trim)
+	for fin in 5:
+		Look.hull(shell, Vector3((fin - 2) * hw * 0.34, 0.3, half * 0.94), Vector3(0.05, 0.22, 0.5), trim)
 	Look.hull(shell, Vector3(0, 0.26, half * 0.9), Vector3(hw * 1.7, 0.06, 0.6), trim)
 	# Lamp housings: a dark surround so the lamp sits in a recess
 	for x in [-1.0, 1.0]:
