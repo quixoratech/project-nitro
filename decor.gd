@@ -20,7 +20,11 @@ func setup(w, water_at: Vector3) -> void:
 	pool.subdivide_width = 16
 	pool.subdivide_depth = 16
 	water = put(pool, Look.water(), water_at)
-	water.layers = 2
+	# Layer 3 (bit value 4), the same one the road uses. The main camera sees layers
+	# 1 and 3; the mirrors see layer 1 only. Water has to be on 3 or it is invisible
+	# to the main camera, and it must not be on 1 or the decor mirror would draw the
+	# surface that samples its own texture.
+	water.layers = 4
 	mirror.size = Vector2i(400, 225)
 	add_child(mirror)
 	eye.cull_mask = 1

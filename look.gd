@@ -37,12 +37,15 @@ static func terrain() -> ShaderMaterial:
 uniform sampler2D detail : repeat_enable, filter_linear_mipmap;
 uniform sampler2D coarse : repeat_enable, filter_linear_mipmap;
 uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap;
+// 0 on the cheapest preset: the coarse layer is one texture fetch per pixel and on a
+// phone that is a real cost for a colour change you can barely see at speed.
+uniform float detail = 1.0;
 varying vec3 w; varying float flatness;
 void vertex() { w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; flatness = NORMAL.y; TANGENT = vec3(1,0,0); BINORMAL = vec3(0,0,1); }
 void fragment() {
 	float fine = texture(detail, w.xz * 0.32).r;
 	float mid = texture(detail, w.xz * 0.09).r;
-	float wide = texture(coarse, w.xz * 0.011).r;
+	float wide = detail > 0.5 ? texture(coarse, w.xz * 0.011).r : 0.5;
 	// Three scales: grit, patches, and whole hillsides changing colour. One noise
 	// lookup is what makes procedural ground read as a texture rather than as noise.
 	vec3 base = pow(COLOR.rgb, vec3(1.5)) * (0.5 + 0.55 * mid) * (0.7 + 0.55 * wide);
@@ -230,6 +233,9 @@ static func sky() -> ShaderMaterial:
 uniform sampler2D clouds : repeat_enable;
 uniform vec3 top : source_color;
 uniform vec3 horizon : source_color;
+// Cloud density. Below 1 the second layer and the sun halo are dropped, which is
+// most of the sky's cost on a low-end GPU.
+uniform float cloud_detail = 1.0;
 void sky() {
 	float h = clamp(EYEDIR.y, 0.0, 1.0);
 	// Steeper curve near the horizon: that band is what makes a sky read as air
@@ -241,8 +247,11 @@ void sky() {
 	// Two cloud layers at different scales: one big shape, one broken detail
 	vec2 uv = EYEDIR.xz / (h + 0.3) * 0.3;
 	float n1 = texture(clouds, uv * 0.65).r;
-	float n2 = texture(clouds, uv * 1.9 + vec2(0.37, 0.11)).r;
-	float m = smoothstep(0.5, 0.78, n1) * 0.72 + smoothstep(0.58, 0.86, n2) * 0.28;
+	float m = smoothstep(0.5, 0.78, n1) * 0.72;
+	if (cloud_detail > 0.5) {
+		float n2 = texture(clouds, uv * 1.9 + vec2(0.37, 0.11)).r;
+		m += smoothstep(0.58, 0.86, n2) * 0.28;
+	}
 	float lift = smoothstep(0.02, 0.22, h) * clamp(top.b * 2.2, 0.1, 0.95);
 	// Clouds catch the sun on the side they face it
 	vec3 lit = horizon * 0.45 + vec3(0.6) + LIGHT0_COLOR * sun * 0.35;
@@ -250,7 +259,8 @@ void sky() {
 	if (LIGHT0_ENABLED) {
 		// Broad halo plus a tight disc, both dimmed behind cloud
 		float clear = 1.0 - clamp(m * 1.4, 0.0, 0.9) * lift;
-		c += LIGHT0_COLOR * LIGHT0_ENERGY * (pow(sun, 8.0) * 0.07 + pow(sun, 900.0) * 2.6) * clear;
+		float broad = cloud_detail > 0.5 ? pow(sun, 8.0) * 0.07 : 0.0;
+		c += LIGHT0_COLOR * LIGHT0_ENERGY * (broad + pow(sun, 900.0) * 2.6) * clear;
 	}
 	COLOR = EYEDIR.y < 0.0 ? horizon * 0.6 : c;
 }""", {"clouds": noise(0.012)})

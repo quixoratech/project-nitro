@@ -54,9 +54,16 @@ var amps := [7.0, 30.0, 10.0, 2.0]
 var grips := [0.7, 0.65, 0.8, 0.95]
 var grounds := [Color(0.76, 0.6, 0.35), Color(0.42, 0.43, 0.47), Color(0.2, 0.45, 0.18), Color(0.1, 0.1, 0.16)]
 var sand_col := Color(0.38, 0.29, 0.2)
+# How lit the city windows are. main.gd sets this from the time of day; the material
+# is created later than that (the world yields while it builds), so it is stored here
+# and applied when the facade material is first made.
+var night := 0.25
 var with_city := true
 var trees_per := 9
 var grass_count := 2400
+# False on the bottom preset: grass is 1,200 little meshes of fill rate for a detail
+# nobody sees at 300 km/h.
+var grass_want := true
 var noise := FastNoiseLite.new()
 var safe := false
 var ground: Material
@@ -161,10 +168,17 @@ func _ready() -> void:
 			# main thread for seconds on a phone, which Android reports as an ANR and
 			# kills the app: that is a crash with no error in it.
 			if built % 8 == 0: await get_tree().process_frame
+	# Each of these builds hundreds of instances. Yielding between them is the
+	# difference between one four-hundred-millisecond frame (which Android may kill
+	# the app for) and five ordinary ones.
 	if not safe: scatter()
+	await get_tree().process_frame
 	if not safe and with_city: city()
+	await get_tree().process_frame
 	tunnel()
+	await get_tree().process_frame
 	if not safe: grass()
+	await get_tree().process_frame
 	border()
 
 func terrain(cx: int, cz: int, res: int, mid: Vector3) -> MeshInstance3D:
@@ -265,7 +279,9 @@ func city() -> void:
 			placed += 1
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		if city_mat == null: city_mat = Look.facade()
+		if city_mat == null:
+			city_mat = Look.facade()
+			city_mat.set_shader_parameter("night", night)
 		mmi.material_override = city_mat
 		mmi.visibility_range_end = 700.0
 		add_child(mmi)
@@ -324,7 +340,8 @@ func grass() -> void:
 		var p := Vector3(cos(a) * r, 0, sin(a) * r)
 		p.y = height(p.x, p.z)
 		var i := region(p)
-		if i == 3: p.y = -100.0
+		# The neon quarter has no grass, but only where there is a city to have one
+		if i == 3 and with_city: p.y = -100.0
 		mm.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.6, 1.4)), p))
 		mm.set_instance_color(n, [Color(0.55, 0.4, 0.14), Color(0.35, 0.33, 0.22), Color(0.1, 0.3, 0.05), Color.BLACK][i])
 	var mmi := MultiMeshInstance3D.new()
@@ -334,6 +351,7 @@ func grass() -> void:
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mmi.material_override = m
 	mmi.visibility_range_end = 400.0
+	mmi.visible = grass_want
 	add_child(mmi)
 
 func tunnel() -> void:
@@ -411,7 +429,8 @@ func border() -> void:
 		var xf := Transform3D(Basis(basis.x, basis.y, basis.z * span), mid)
 		mm.set_instance_transform(n, xf)
 		mm.set_instance_color(n, Color(0.86, 0.86, 0.88) * rng.randf_range(0.9, 1.08))
-		band_mm.set_instance_transform(n, Transform3D(basis, mid + Vector3.UP * 0.0))
+		# Same stretch as the barrier, or the band is one short block every 19 metres
+		band_mm.set_instance_transform(n, Transform3D(Basis(basis.x, basis.y, basis.z * span), mid))
 		# Alternate the band so the edge reads as a marking rather than a fence
 		band_mm.set_instance_color(n, Color(1.0, 0.62, 0.1) if n % 2 == 0 else Color(0.9, 0.9, 0.92))
 		solid(body, Transform3D(basis, mid + Vector3.UP * 1.2), Vector3(0.7, 2.6, span))
