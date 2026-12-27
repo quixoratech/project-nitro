@@ -295,16 +295,16 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 # decides when they exist and how strong they are.
 # The cone runs from the lamp (narrow end, at z = -half) forward (wide end), so it
 # is centred half a beam ahead of the front bumper.
-func show_beams(on: bool, strength := 0.16, length := 15.0) -> void:
+func show_beams(on: bool, strength := 0.16, span := 15.0) -> void:
 	for b in beams:
 		b.visible = on
 		if not on: continue
-		var m: ShaderMaterial = b.material_override
+		var m = b.material_override
 		m.set_shader_parameter("strength", strength)
-		m.set_shader_parameter("beam_len", length)
-		var cone: CylinderMesh = b.mesh
-		cone.height = length
-		b.position.z = -half_len - length * 0.5
+		m.set_shader_parameter("beam_len", span)
+		var cone = b.mesh
+		cone.height = span
+		b.position.z = -half_len - span * 0.5
 
 func place(a: float, lane: float) -> void:
 	var p: Vector3 = world.track_point(a)
