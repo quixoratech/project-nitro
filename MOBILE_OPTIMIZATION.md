@@ -7,15 +7,26 @@ change per preset.
 
 ## Presets
 
-| | Render scale | FPS cap | Shadows | Glow | Fog density | Camera far |
-|---|---|---|---|---|---|---|
-| Low | 60% | 30 | no | no | 0.007 | 220 |
-| Medium | 80% | 45 | yes | yes | 0.0045 | 320 |
-| High | 100% | 60 | yes | yes | 0.003 | 450 |
+| | Render scale | FPS cap | Shadows | AA | Glow | Fog | Camera far |
+|---|---|---|---|---|---|---|---|
+| Low | 60% | 30 | off | off | off | 0.007 | 220 |
+| Medium | 75% | 45 | 2 cascades, 65 m | FXAA | off | 0.0045 | 320 |
+| High | 90% | 60 | 4 cascades, 100 m | MSAA 2x | yes | 0.003 | 460 |
+| Ultra | 100% | 60 | 4 cascades, 150 m | MSAA 4x | soft-light | 0.0022 | 620 |
 
-Low is chosen automatically below 5 GB of RAM, and it lowers the 3D scale by 5% at a
-time (down to 45%) if the frame rate stays under 25 for three seconds. Safe mode
-forces Low and turns off sound, decorations, weather and shader normals.
+Anti-aliasing can be overridden on its own from the settings screen (`Auto`, `Off`,
+`FXAA`, `MSAA 2x`, `MSAA 4x`); `Auto` follows the preset.
+
+A phone defaults to Medium. Every preset lowers the 3D render scale by 4% at a time
+(down to 50%) if the frame rate stays under 26 for three seconds, because losing
+resolution is far less visible than losing detail. Safe mode forces Low and turns off
+sound, decorations, weather and shader normals.
+
+Draw calls: the car shell is two meshes plus one per lamp pair, and each wheel is a
+tyre and a rim, so a four-car grid is about 60 nodes instead of the 180 it used to be.
+The city is seven MultiMeshes of instanced silhouettes with one shared facade material
+whose `night` uniform follows the time of day. Water is the only second camera, and
+only on High and above; a reflection probe follows the player on the same presets.
 
 ## Still missing
 

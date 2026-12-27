@@ -17,7 +17,9 @@ otherwise sit in the tree until a test happens to load it.
 
 When a script fails, the runner re-echoes its `FAIL` / `SCRIPT ERROR` / `ERROR:` lines as
 a GitHub Actions `::error` annotation, so the reason appears in the checks UI and can be
-read through the API without the raw log.
+read through the API without the raw log. A script that passes but still logged `ERROR:`
+lines gets a `::warning` annotation instead, because Godot prints script errors and
+carries on: the exit code alone does not prove a call worked.
 
 A single script can be run on its own:
 
@@ -62,6 +64,8 @@ Screenshots go to `user://shots/`.
 | `stress.gd` | all modes, presets, weathers, garage, water, impacts, safe mode |
 | `look.gd` | night/dawn screenshots of the valley and desert |
 | `boot.gd` | the boot screen reaches the main scene, with and without safe mode |
+| `settings.gd` | every graphics option through its arrows: quality presets, AA, FPS switch, weather, time of day |
+| `city.gd` | the neon quarter: seven silhouettes instanced, detailed, on the ground and clear of the racing line |
 
 ## Still not covered by an automated test
 

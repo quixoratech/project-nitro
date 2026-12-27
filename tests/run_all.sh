@@ -45,6 +45,13 @@ for test in "$ROOT"/tests/*.gd; do
 		echo "::error title=tests/$name failed (exit $status)::$reason"
 	else
 		passed=$((passed + 1))
+		# Godot prints script errors and carries on, so a clean exit code can still
+		# hide a broken call. Say so as a warning: it does not fail the run, but it
+		# is visible in the checks API.
+		if grep -q 'ERROR:' "$OUT"; then
+			reason="$(grep -E 'ERROR:' "$OUT" | head -3 | tr '\n' ' ' | cut -c1-600)"
+			echo "::warning title=tests/$name logged errors while passing::$reason"
+		fi
 	fi
 done
 

@@ -6,6 +6,29 @@ here: the phases are kept as they were written so earlier reports still line up.
 ## Unreleased
 
 ### Added
+- Settings screen with sections and arrow rows, the way a racing game lays it out:
+  quality preset, anti-aliasing, FPS counter, camera, weather, time of day, rivals,
+  steering and volume sliders. Options save and rebuild in place.
+- Four graphics presets (Low, Medium, High, Ultra) that drive render scale, FPS cap,
+  MSAA/FXAA, shadow cascades and distance, bloom, colour grading, grass, water
+  reflection, rain density, draw distance and a reflection probe on the player.
+- Dynamic resolution on every preset: if frames stay under 26, the 3D scale drops
+  instead of the detail.
+- City blocks: seven building silhouettes with set-back tiers, cornices, roof plant
+  and masts, instanced on both sides of the ring road in the neon quarter, with
+  collision. Windows light up after dark.
+- Brake lamps that come on when slowing.
+
+### Changed
+- The car shell is two vertex-coloured meshes plus one per lamp pair instead of about
+  forty nodes with a material each, and the body has nine stations, an inset
+  greenhouse, wheel arches, mirrors, a wing, roof rails, a grille, a skid plate and an
+  exhaust.
+- Phones default to the Medium preset; the start grid is two rows of two and the AI
+  rolls off the line over 1.5 s instead of shoving the leader.
+- `tests/run_all.sh` reports a passing script that still logged `ERROR:` lines as a
+  check warning.
+
 - `android apk` workflow: every push builds a signed APK and, on `main` and `v*` tags,
   attaches it to the rolling `latest-build` release, so a phone can install the game
   without a build machine. Signing uses a throwaway key unless
@@ -16,6 +39,8 @@ here: the phases are kept as they were written so earlier reports still line up.
   annotation instead of leaving them buried in the log.
 
 ### Fixed
+- A car wedged on a slope with the throttle held never counted as stuck, so it sat at
+  0 km/h with no way back to the road.
 - `tests/drive.gd` did not compile (`Cannot infer the type of "health"`): the health
   readout copied a dynamic `m.player.health` into a `:=` binding.
 - `tests/selftest.gd` no longer asserts that the car is upright after an unsteered
