@@ -63,17 +63,121 @@ void fragment() {
 # One material for every painted, chromed or blacked part of a car. The finish
 # comes from the vertex colour's alpha (0 = matte black trim, 1 = chrome), so a
 # whole body is one draw call instead of one per bracket, mirror and light.
+#
+# The paint is a two-lobe approximation of clear coat: a metallic base that takes
+# its colour from the environment reflection, plus a Fresnel-weighted second lobe
+# standing in for the lacquer layer. Godot's CLEARCOAT built-in is Forward+ only,
+# so on the Compatibility renderer this is how you get the same read: dark in the
+# middle, sharp highlights at grazing angles, and a flake sparkle that fades out
+# with distance instead of aliasing into noise.
 static func car_body() -> ShaderMaterial:
 	return shader("""shader_type spatial;
+uniform float flake = 0.4;
+uniform float coat = 0.55;
 void fragment() {
 	vec3 c = COLOR.rgb;
 	float m = COLOR.a;
-	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO = c;
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	// Metallic flake: a per-cell hash, faded by screen-space derivative so a pixel
+	// that covers many cells averages to the base colour instead of sparkling
+	vec2 fg = UV * 220.0;
+	float cell = fract(sin(dot(floor(fg), vec2(12.9898, 78.233))) * 43758.5453);
+	float fade = 1.0 - clamp(length(fwidth(fg)) * 2.0, 0.0, 1.0);
+	float sparkle = step(0.86, cell) * fade * flake * m;
+	ALBEDO = c + vec3(sparkle) * 0.35;
 	METALLIC = mix(0.12, 0.96, m);
-	ROUGHNESS = mix(0.72, 0.09, m);
-	EMISSION = vec3(0.45, 0.55, 0.8) * rim * 0.22 * m;
+	ROUGHNESS = mix(0.72, 0.07, m) - sparkle * 0.25;
+	SPECULAR = mix(0.35, 0.9, m);
+	RIM = fres * coat * m;
+	RIM_TINT = 0.85;
+	// Lacquer lobe: a cool sheen at grazing angles that also lifts the silhouette
+	EMISSION = c * fres * 0.10 * m + vec3(0.45, 0.55, 0.8) * fres * 0.12;
 }""")
+
+# ---------------------------------------------------------------- headlight beams
+# A cone with additive blending is the classic cheap stand-in for a volumetric
+# beam: it needs no depth texture, no full-screen pass, and it fades along its
+# length and by how edge-on it is, so it reads as light in the air rather than as
+# a solid cone.
+static func beam() -> ShaderMaterial:
+	return shader("""shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
+uniform vec4 tint : source_color = vec4(1.0, 0.94, 0.78, 1.0);
+uniform float strength = 0.18;
+uniform float near_fade = 0.15;
+uniform float beam_len = 14.0;
+varying float along;
+void vertex() {
+	// The cone mesh runs along its local Y, so 0 is the lamp end and 1 the far end
+	along = clamp(VERTEX.y / beam_len + 0.5, 0.0, 1.0);
+}
+void fragment() {
+	// Light thins out with distance and vanishes at the cone's edge
+	float far = pow(1.0 - along, 1.7);
+	float edge = clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+	float body = mix(1.0, 0.25, pow(edge, 2.0));
+	float near = smoothstep(0.0, near_fade, along);
+	float a = strength * far * body * near;
+	ALBEDO = tint.rgb;
+	ALPHA = clamp(a, 0.0, 1.0);
+}""", {"strength": 0.18})
+
+# ------------------------------------------------------------------- wet asphalt
+# Wet road: darker albedo, puddles from a low-frequency mask, gloss inside the
+# puddles, and the planar reflection (a low-res mirrored camera) added where the
+# puddle is, faded with distance so the reflection cannot stretch to the horizon.
+static func wet_road() -> ShaderMaterial:
+	return shader("""shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D asphalt : repeat_enable, filter_linear_mipmap;
+uniform sampler2D puddles : repeat_enable, filter_linear_mipmap;
+uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform sampler2D mirror : source_color, filter_linear;
+uniform float wetness = 1.0;
+uniform float mirror_strength = 0.55;
+varying vec3 w;
+void vertex() {
+	w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	TANGENT = vec3(1, 0, 0);
+	BINORMAL = vec3(0, 0, 1);
+}
+void fragment() {
+	float grain = texture(asphalt, w.xz * 0.09).r;
+	float pool = smoothstep(0.44, 0.72, texture(puddles, w.xz * 0.018).r);
+	float puddle = pool * wetness;
+	vec3 n = texture(bump, w.xz * 0.13).rgb;
+	NORMAL_MAP = n;
+	NORMAL_MAP_DEPTH = mix(0.2, 0.6, wetness) * mix(1.0, 0.35, puddle);
+	ALBEDO = vec3(0.2, 0.2, 0.22) * (0.78 + 0.44 * grain) * mix(1.0, 0.4, wetness);
+	METALLIC = 0.0;
+	ROUGHNESS = mix(0.86, 0.1, puddle);
+	SPECULAR = mix(0.28, 0.85, puddle);
+	float far = 1.0 - smoothstep(18.0, 70.0, length(w - CAMERA_POSITION_WORLD));
+	vec2 uv = SCREEN_UV + (n.xy - 0.5) * 0.05;
+	vec3 refl = texture(mirror, vec2(uv.x, 1.0 - uv.y)).rgb;
+	EMISSION = refl * puddle * mirror_strength * far;
+}""", {"asphalt": noise(0.25), "puddles": noise(0.015), "bump": noise(0.14, true)})
+
+# ------------------------------------------------------------------- motion blur
+# Radial blur towards the screen centre, drawn on a canvas layer under the HUD.
+# Six taps is enough for a convincing smear and cheap enough for a phone.
+static func motion_blur() -> ShaderMaterial:
+	return shader("""shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+uniform float strength = 0.0;
+void fragment() {
+	vec2 uv = SCREEN_UV;
+	vec2 dir = uv - vec2(0.5);
+	vec3 sum = texture(screen_tex, uv).rgb;
+	float w = 1.0;
+	for (int i = 1; i < 6; i++) {
+		float t = float(i) / 5.0;
+		float k = strength * 0.055 * t;
+		sum += texture(screen_tex, uv - dir * k).rgb;
+		w += 1.0;
+	}
+	COLOR = vec4(sum / w, 1.0);
+}""", {"strength": 0.0})
 
 # Lamps glow by vertex colour; "energy" is raised when braking.
 static func car_lamp() -> ShaderMaterial:
