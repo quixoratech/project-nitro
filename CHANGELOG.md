@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.3
+
+Signing, maps, cameras and a driving model.
+
+**Installable again.** Every build before this one was signed with a throwaway key, so
+each new APK was a different identity from the one already installed and Android
+refused it — several OEM installers report that as `INSTALL_PARSE_FAILED_NO_CERTIFICATES`
+or "invalid APK signature". The workflow now signs with one committed development
+identity (`signing/nitro-dev.p12`), asserts v1 and v2 after signing, and downloads the
+published asset back to check its checksum and its signatures. Uninstall once to leave
+the throwaway-signed build behind; updates install over each other from here.
+
+**Four maps.** The ring is now a radius plus two harmonics, chosen per map, so the
+corners and the lap differ: Neon City, Sunset Coast, Alpine Pass and Desert Canyon, each
+with its own terrain height, grip, ground colours, scatter density, city or no city, and
+mist in the fog.
+
+**An edge to the map.** Jersey barriers follow the road all the way round, one instanced
+mesh plus one static box per segment, with an alternating reflective band, a physics
+clamp behind it, and the boundary drawn on the minimap.
+
+**Driving.** The engine has to be started (button, key E, the throttle, or eight
+seconds of nobody touching it), the start lights hold until it catches, steering is
+speed-sensitive and self-centres, a small slide correction helps a thumb on a button,
+brakes bite harder, and lifting off scrubs speed.
+
+**Cameras.** Chase, Close, Hood, Bumper and Cinematic, saved with the profile and
+switchable during a race.
+
+**Realism.** Buildings gained glazed shopfronts, canopies, pilasters, sign bands,
+balconies, parapets, plant rooms, water tanks and air-conditioning banks; the facade
+shader gained a retail ground floor, slab bands, grime under the sills and a stone
+plinth; the ground shader layers grit, patches and hillside colour and puts banded rock
+on slopes; the road gained kerbs, a raised footway and lane dividers.
+
 The phase history that used to sit in the README. Newest work first is not the order
 here: the phases are kept as they were written so earlier reports still line up.
 

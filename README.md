@@ -24,12 +24,18 @@ respond to a mouse click because touch-from-mouse emulation is enabled):
 
 | Action | Key | Button |
 |---|---|---|
+| Start the engine | E | START ENGINE |
 | Accelerate | Up arrow | GAS |
 | Brake / reverse | Down arrow | BRAKE |
 | Steer | Left / Right arrow | LEFT / RIGHT |
 | Nitro | Shift | NITRO |
-| Drift | Space | DRIFT |
+| Drift / handbrake | Space | DRIFT |
+| Cycle the camera | C | CAM |
 | Reset the car | R | RESET |
+
+The engine is a button, not a cutscene: the start lights hold until it is running, the
+throttle starts it as well, and an unattended start after eight seconds means nobody is
+stranded. Holding the throttle on the line always works.
 
 The actions are declared in **Project Settings → Input Map**, so they can be rebound or
 mapped to a gamepad without touching code. `main.gd` only supplies the default keys
@@ -44,8 +50,29 @@ car (engine, tyres, nitro) and five paint colours live in the garage.
 drift challenge, exploration (20 orbs and 4 landmarks), checkpoint rush, off-road
 challenge and delivery run. **Weather:** clear, rain, fog. **Time of day:** day, sunset,
 night (with headlights). **Rivals:** easy, normal, hard (hard rivals use nitro and
-overtake). **Graphics:** Low / Medium / High — Low is picked automatically under 5 GB of
-RAM and drops the 3D resolution further if the frame rate stays under 25.
+overtake). **Graphics:** Low / Medium / High / Ultra — a phone starts at Low and is
+tuned once from the frame rate it actually achieves, and the 3D resolution drops
+further if the frame rate stays under 26.
+
+**Maps.** Four circuits from one generator: the ring is a radius plus two harmonics,
+and each map has its own, so the corners are in different places and a lap is a
+different drive. Each one also brings its own terrain height, grip, ground, tree and
+grass density, and its own mist in the fog.
+
+| Map | Character |
+| --- | --- |
+| Neon City | the tight three-lobe ring, city blocks and neon signage, glass at night |
+| Sunset Coast | a long two-lobe ring, wide sand, lower hills, city further out |
+| Alpine Pass | the shortest, most technical ring, big climbs, dense trees |
+| Desert Canyon | the widest ring, canyon colour, sparse cactus and rock |
+
+**Cameras.** Chase, Close (the low over-the-shoulder rig), Hood, Bumper and a slow
+Cinematic orbit. Cycle them from the menu, the settings screen or the CAM button during
+a race; the choice is saved with the profile.
+
+**The map has an edge.** Jersey barriers follow the road at a fixed distance all the way
+round, with a physics clamp behind them, and the minimap draws the boundary. There is no
+longer anywhere to drive off the generated world.
 
 ## Tests
 
@@ -86,10 +113,17 @@ publishes it as the asset of the rolling **latest-build** release:
 2. Open the download and allow installing from that source.
 3. Android 7.0 or newer.
 
-The build is signed with a throwaway key unless you add the repository secrets
-`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_USER` and `ANDROID_KEYSTORE_PASSWORD`.
-With them, a new build installs over the old one; without them you have to uninstall
-first, because the key changes every build.
+The APK is signed with the development key committed in `signing/nitro-dev.p12`, the
+same identity on every build, so a new build installs straight over the previous one
+and keeps your profile. Repository secrets (`ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_USER`, `ANDROID_KEYSTORE_PASSWORD`) take precedence if they are set.
+
+**If the phone says "invalid APK signature"**, the copy already installed was signed by
+a different identity — every build before 1.3 was. Uninstall Project Nitro once
+(uninstalling erases the profile), then install. From this build on, updates install
+over each other. Before blaming the file, compare its size and SHA-256 with the release
+notes: the workflow downloads the published asset back and verifies it, so a truncated
+download is a phone-side problem.
 
 ## Build the APK yourself
 
