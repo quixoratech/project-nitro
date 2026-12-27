@@ -23,6 +23,8 @@ func _physics_process(_d: float) -> bool:
 		if f == 40 + k * 420:
 			m.mode = [2, 3, 0][k]
 			m.start()
+			# The ignition is a button in the game; automation presses it directly
+			if is_instance_valid(m.player): m.player.engine = true
 		if f == 230 + k * 420: Input.action_press("gas")
 		if f == 450 + k * 420:
 			print("mode=%s speed=%.1f y=%.1f" % [m.mode, m.player.linear_velocity.length(), m.player.position.y])

@@ -8,7 +8,10 @@ func _initialize() -> void:
 	root.add_child(m)
 func _physics_process(_d: float) -> bool:
 	f += 1
-	if f == 5: m.start()
+	if f == 5:
+		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 	if f == 200: Input.action_press("gas")
 	if f == 320: m.player.linear_velocity += Vector3(15, 0, 0)
 	if f == 330:

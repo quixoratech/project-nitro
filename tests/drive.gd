@@ -16,6 +16,8 @@ func _initialize() -> void:
 func begin(mode: int) -> void:
 	m.mode = mode
 	m.start()
+	# The ignition is a button in the game; automation presses it directly
+	if is_instance_valid(m.player): m.player.engine = true
 	t0 = f
 	way = 0
 	var w = m.world

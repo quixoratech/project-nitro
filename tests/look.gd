@@ -13,6 +13,8 @@ func _process(_d: float) -> bool:
 		m.data.quality = 1
 		m.apply_quality()
 		m.start()
+		# The ignition is a button in the game; automation presses it directly
+		if is_instance_valid(m.player): m.player.engine = true
 		m.time = 0.0
 		m.data.tod = 0
 		m.apply_quality()
