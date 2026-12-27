@@ -60,6 +60,31 @@ void fragment() {
 	EMISSION = vec3(0.55, 0.65, 0.9) * rim * 0.3;
 }""", {"tint": c, "grain": noise(0.05)})
 
+# One material for every painted, chromed or blacked part of a car. The finish
+# comes from the vertex colour's alpha (0 = matte black trim, 1 = chrome), so a
+# whole body is one draw call instead of one per bracket, mirror and light.
+static func car_body() -> ShaderMaterial:
+	return shader("""shader_type spatial;
+void fragment() {
+	vec3 c = COLOR.rgb;
+	float m = COLOR.a;
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	ALBEDO = c;
+	METALLIC = mix(0.12, 0.96, m);
+	ROUGHNESS = mix(0.72, 0.09, m);
+	EMISSION = vec3(0.45, 0.55, 0.8) * rim * 0.22 * m;
+}""")
+
+# Lamps glow by vertex colour; "energy" is raised when braking.
+static func car_lamp() -> ShaderMaterial:
+	return shader("""shader_type spatial;
+uniform float energy = 1.6;
+void fragment() {
+	ALBEDO = COLOR.rgb * 0.25;
+	ROUGHNESS = 0.15;
+	EMISSION = COLOR.rgb * energy;
+}""", {"energy": 1.6})
+
 static func water() -> ShaderMaterial:
 	return shader("""shader_type spatial;
 render_mode cull_disabled;
@@ -97,18 +122,104 @@ void sky() {
 	COLOR = EYEDIR.y < 0.0 ? horizon * 0.6 : c;
 }""", {"clouds": noise(0.012)})
 
-static func tower() -> ShaderMaterial:
-	return shader("""shader_type spatial;
-varying vec3 p;
-void vertex() { p = VERTEX; }
+# Facade for the city blocks. The window grid is computed with fwidth(), so a
+# window smaller than a pixel fades to its average instead of turning into the
+# cyan/magenta pixel noise the old tower() shader produced at distance.
+# Upward faces are concrete: no windows on roofs, which is what makes the
+# silhouettes read as buildings rather than painted boxes.
+# "night" is driven by main.gd from the time of day, so the same material is
+# daylight glass at noon and lit windows after dark.
+static func facade(night := 0.25) -> ShaderMaterial:
+	var m := shader("""shader_type spatial;
+uniform float floor_h = 3.5;
+uniform float pane_w = 3.2;
+uniform float lit_ratio = 0.5;
+uniform float night = 0.25;
+uniform vec3 glass : source_color = vec3(0.055, 0.075, 0.105);
+varying vec3 lp;
+varying vec3 tint;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void vertex() {
+	lp = VERTEX;
+	tint = COLOR.rgb;
+}
 void fragment() {
-	vec2 g = vec2(p.x + p.z, p.y) * vec2(1.6, 0.9);
-	vec2 f = fract(g);
-	float pane = step(0.2, f.x) * step(f.x, 0.8) * step(0.25, f.y) * step(f.y, 0.75);
-	float lit = step(0.45, fract(sin(dot(floor(g), vec2(12.9, 78.2))) * 43758.5));
-	ALBEDO = mix(vec3(0.05, 0.06, 0.09), vec3(0.02), pane); METALLIC = 0.6; ROUGHNESS = 0.3;
-	EMISSION = COLOR.rgb * pane * lit * 1.4;
-}""")
+	vec3 an = abs(NORMAL);
+	float up = smoothstep(0.55, 0.92, NORMAL.y);
+	// Same window size on every face, whichever axis the face runs along
+	float u = an.x > an.z ? lp.z : lp.x;
+	vec2 g = vec2(u / pane_w, lp.y / floor_h);
+	vec2 cell = fract(g);
+	vec2 px = max(fwidth(g), vec2(0.0001));
+	float wx = smoothstep(0.16 - px.x, 0.16 + px.x, cell.x) * (1.0 - smoothstep(0.84 - px.x, 0.84 + px.x, cell.x));
+	float wy = smoothstep(0.22 - px.y, 0.22 + px.y, cell.y) * (1.0 - smoothstep(0.80 - px.y, 0.80 + px.y, cell.y));
+	float win = wx * wy * (1.0 - up);
+	vec2 id = floor(g);
+	float r = hash(id);
+	float lit = step(1.0 - lit_ratio, r) * step(0.4, hash(id + 5.0));
+	float wall_n = hash(id * 0.31 + 11.0);
+	vec3 wall = tint * (0.86 + 0.22 * wall_n);
+	vec3 pane = mix(glass, glass * 1.8, wall_n);
+	vec3 warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.72, 0.85, 1.0), step(0.6, hash(id + 23.0)));
+	ALBEDO = mix(wall, pane, win);
+	METALLIC = mix(0.04, 0.9, win);
+	ROUGHNESS = mix(0.92, 0.06, win);
+	EMISSION = warm * win * lit * (0.35 + 1.9 * night) * (0.6 + 0.8 * wall_n);
+}""", {"night": night})
+	return m
+
+# One box, wound so it is visible from outside whichever order the corners come in
+static func hull(st: SurfaceTool, at: Vector3, size: Vector3, col := Color.WHITE) -> void:
+	var h: Vector3 = size * 0.5
+	var c: Array[Vector3] = []
+	for i in 8:
+		c.append(at + Vector3(h.x * (1.0 if i & 1 else -1.0), h.y * (1.0 if i & 2 else -1.0), h.z * (1.0 if i & 4 else -1.0)))
+	for f in [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]]:
+		tri(st, c[f[0]], c[f[1]], c[f[2]], at, col)
+		tri(st, c[f[0]], c[f[2]], c[f[3]], at, col)
+
+# A building is a shaft, two or three set-back tiers, a cornice on each and a
+# plant room on the roof. The proportions differ per variant, so a street of them
+# reads as a skyline instead of a row of identical cubes.
+static func building(kind: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1009 + kind * 131
+	var sizes := [[15.0, 26.0], [10.0, 44.0], [21.0, 15.0], [12.0, 33.0], [8.5, 58.0], [17.0, 21.0], [23.0, 12.0]]
+	var w: float = sizes[kind % sizes.size()][0]
+	var h: float = sizes[kind % sizes.size()][1]
+	var d: float = w * rng.randf_range(0.72, 1.32)
+	var tiers := 2 + kind % 3
+	var y := 0.0
+	var cw := w
+	var cd := d
+	for t in tiers:
+		var th: float = h / tiers * rng.randf_range(0.82, 1.18)
+		hull(st, Vector3(0, y + th * 0.5, 0), Vector3(cw, th, cd))
+		# Cornice: a lip at the top of every tier, the thing that sells the scale
+		hull(st, Vector3(0, y + th + 0.22, 0), Vector3(cw + 0.7, 0.44, cd + 0.7))
+		y += th + 0.44
+		cw = maxf(cw * rng.randf_range(0.68, 0.88), 4.0)
+		cd = maxf(cd * rng.randf_range(0.68, 0.88), 4.0)
+	# Plant room and parapet on the roof
+	hull(st, Vector3(0, y + 0.9, 0), Vector3(cw * 0.62, 1.8, cd * 0.62))
+	var mast := rng.randf() < 0.6
+	if mast:
+		hull(st, Vector3(cw * 0.2, y + 1.8 + 3.0, -cd * 0.2), Vector3(0.3, 6.0, 0.3))
+	return st.commit()
+
+# Emissive strips for the neon quarter: signs and window bands, kept small and
+# tinted per instance so the city glows without repainting every wall.
+static func neon() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color.WHITE
+	m.vertex_color_use_as_albedo = true
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.emission_enabled = true
+	m.emission = Color.WHITE
+	m.emission_energy_multiplier = 2.2
+	return m
 
 static func std(c: Color, metal := 0.0, rough := 0.9) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()

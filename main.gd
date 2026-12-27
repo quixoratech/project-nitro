@@ -10,6 +10,10 @@ const PAINTS := [Color.TRANSPARENT, Color.ORANGE, Color.PURPLE, Color.WHITE, Col
 const Scenery := preload("res://scenery.gd")
 const TIMES := ["Day", "Sunset", "Night"]
 const LEVELS := ["Easy", "Normal", "Hard"]
+# Four presets, the way a racing game labels its graphics menu, plus two switches
+# people change on their own. Everything else follows the preset.
+const PRESETS := ["Low", "Medium", "High", "Ultra"]
+const AA_NAMES := ["Off", "FXAA", "MSAA 2x", "MSAA 4x"]
 const Routes := preload("res://routes.gd")
 const GHOST := "user://ghost.dat"
 const Look := preload("res://look.gd")
@@ -80,7 +84,7 @@ func _ready() -> void:
 			InputMap.action_add_event(a, e)
 	load_save()
 	safe = FileAccess.file_exists(SAFE_FILE) and FileAccess.get_file_as_string(SAFE_FILE) == "1"
-	if data.quality < 0: data.quality = 0 if OS.get_memory_info().physical < 5000000000 else 2
+	if data.quality < 0: data.quality = 1 if OS.has_feature("mobile") else (0 if OS.get_memory_info().physical < 5000000000 else 2)
 	var sky := Sky.new()
 	sky.sky_material = Look.sky()
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
@@ -189,6 +193,7 @@ func fresh_data() -> Dictionary:
 	return {
 		"version": SAVE_VERSION,
 		"credits": 0, "owned": [0], "car": 0, "best": 0.0, "quality": -1, "far_cam": false,
+		"aa": -1, "fps_show": true,
 		"up": [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
 		"paint": [0, 0, 0],
 		"weather": 0, "sfx": 0.8, "music": 0.5,
@@ -230,7 +235,10 @@ func stat_block(v) -> Dictionary:
 # number in the save file can never stop the game from starting.
 func sanitize() -> void:
 	data.car = clampi(int(num(data.car)), 0, Car.CARS.size() - 1)
-	data.quality = clampi(int(num(data.quality, -1.0)), -1, 2)
+	data.quality = clampi(int(num(data.quality, -1.0)), -1, PRESETS.size() - 1)
+	# -1 means "follow the preset"; the switch also accepts junk from a hand-edited file
+	data.aa = clampi(int(num(data.aa, -1.0)), -1, AA_NAMES.size() - 1)
+	data.fps_show = flag(data.fps_show if data.has("fps_show") else true)
 	data.weather = clampi(int(num(data.weather)), 0, WEATHER.size() - 1)
 	data.tod = clampi(int(num(data.tod)), 0, TIMES.size() - 1)
 	data.level = clampi(int(num(data.level)), 0, LEVELS.size() - 1)
@@ -274,21 +282,46 @@ func sanitize() -> void:
 func apply_quality() -> void:
 	# Clamped again here: this is called from _ready before the menu, and an index
 	# error at that point would leave the game with no UI at all.
-	var q: int = clampi(0 if safe else int(data.quality), 0, 2)
-	get_viewport().scaling_3d_scale = [0.6, 0.8, 1.0][q]
-	Engine.max_fps = [30, 45, 60][q]
+	var q: int = clampi(0 if safe else int(data.quality), 0, PRESETS.size() - 1)
+	var vp := get_viewport()
+	vp.scaling_3d_scale = [0.6, 0.75, 0.9, 1.0][q]
+	Engine.max_fps = [30, 45, 60, 60][q]
+	# Anti-aliasing: the preset picks one, unless the player overrode it
+	var aa: int = clampi(int(data.aa), -1, AA_NAMES.size() - 1)
+	if aa < 0: aa = [0, 1, 2, 3][q]
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][aa]
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if aa == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
+	# Shadows: cascades near the car on the low end, four splits out to the horizon on top
 	sun.shadow_enabled = q >= 1
-	env.glow_enabled = q >= 1
+	sun.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][q]
+	sun.directional_shadow_max_distance = [40.0, 65.0, 100.0, 150.0][q]
+	sun.shadow_blur = [1.0, 1.4, 1.9, 2.4][q]
+	sun.directional_shadow_split_1 = 0.1
+	sun.directional_shadow_split_2 = 0.28
+	sun.directional_shadow_split_3 = 0.6
+	# Bloom and colour grading
+	env.glow_enabled = q >= 2
+	env.glow_intensity = [0.4, 0.5, 0.7, 0.9][q]
+	env.glow_bloom = [0.0, 0.02, 0.06, 0.1][q]
+	env.glow_hdr_threshold = 1.05
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT if q >= 3 else Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.adjustment_enabled = q >= 3
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.1
+	# World detail: grass, city lights and the draw distance
 	if world.has_node("grass"): world.get_node("grass").visible = q > 0
-	env.fog_density = [0.007, 0.0045, 0.003][q]
-	cam.far = [220.0, 320.0, 450.0][q]
+	if world.city_mat != null:
+		world.city_mat.set_shader_parameter("night", [0.12, 0.3, 0.75][clampi(int(data.tod), 0, 2)])
+	if decor.water != null: decor.water.visible = q >= 1
+	env.fog_density = [0.007, 0.0045, 0.003, 0.0022][q]
+	cam.far = [220.0, 320.0, 460.0, 620.0][q]
 	if data.weather == 2: env.fog_density *= 3.0
-	extras.rain.amount = [100, 220, 350][q]
+	extras.rain.amount = [90, 200, 320, 460][q]
 	extras.rain.emitting = data.weather == 1 and not safe
 	extras.road.roughness = 0.15 if data.weather == 1 else 0.85
-	extras.road.normal_enabled = q > 0 and not safe
+	extras.road.normal_enabled = q >= 2 and not safe
 	sun.light_energy = 1.0 if data.weather == 0 else 0.5
-	var t: int = data.tod
+	var t: int = clampi(int(data.tod), 0, TIMES.size() - 1)
 	sun.light_energy *= [0.95, 0.9, 0.15][t]
 	sun.light_color = [Color.WHITE, Color(1.0, 0.82, 0.6), Color(0.5, 0.6, 1.0)][t]
 	env.ambient_light_color = [Color(0.36, 0.42, 0.55), Color(0.42, 0.38, 0.48), Color(0.16, 0.18, 0.32)][t]
@@ -299,15 +332,77 @@ func apply_quality() -> void:
 	env.fog_height = 1.0
 	env.fog_density *= 0.6
 	env.tonemap_exposure = 0.85
+	env.tonemap_white = 1.0
 	env.fog_height_density = 0.0 if safe else 0.025
 	env.fog_sky_affect = 0.25
-	env.glow_intensity = 0.6
-	env.glow_bloom = 0.05
-	sun.shadow_blur = 1.6
-	sun.directional_shadow_max_distance = 55.0 if q == 1 else 90.0
 	sound.volumes(data.sfx, data.music)
 	sound.loop("rain", data.weather == 1)
 	sound.loop("music", true)
+
+# Cycle a value into range, so a tap on "<" at the top wraps to the bottom
+func cyc(v: int, step: int, n: int) -> int:
+	return posmod(v + step, n)
+
+# One line of the settings screen: name, a value in the middle, and arrows either
+# side, which is how a console racing game lays this out and it works with touch.
+func row(v: Node, title: String, value: String, step: Callable) -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
+	var l := label(h, title, 26)
+	l.custom_minimum_size.x = 290
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for dir in [-1, 1]:
+		if dir == 1:
+			var mid := label(h, value, 26)
+			mid.custom_minimum_size.x = 190
+			mid.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var b := Button.new()
+		b.text = "<" if dir < 0 else ">"
+		b.custom_minimum_size = Vector2(62, 52)
+		b.add_theme_font_size_override("font_size", 26)
+		b.pressed.connect(step.bind(dir), CONNECT_DEFERRED)
+		h.add_child(b)
+	v.add_child(h)
+
+func settings() -> void:
+	var g := screen("Settings. ")
+	button(g, "Back", show_menu)
+	# Eleven rows and three sliders do not fit on a phone in portrait, so the panel
+	# scrolls instead of running off the bottom of the screen.
+	var sc := ScrollContainer.new()
+	sc.position = Vector2(66, 205)
+	sc.size = get_viewport().get_visible_rect().size - Vector2(120, 230)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ui.add_child(sc)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 6)
+	sc.add_child(box)
+	var q: int = clampi(int(data.quality), 0, PRESETS.size() - 1)
+	var aa: int = clampi(int(data.aa), -1, AA_NAMES.size() - 1)
+	label(box, "VIDEO", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
+	row(box, "Quality preset", PRESETS[q], func(d: int): set_opt("quality", cyc(q, d, PRESETS.size())))
+	row(box, "Anti-aliasing", "Auto (" + AA_NAMES[[0, 1, 2, 3][q]] + ")" if aa < 0 else AA_NAMES[aa], func(d: int): set_opt("aa", cyc(aa, d, AA_NAMES.size() + 1) - 1))
+	row(box, "Show FPS", "On" if data.fps_show else "Off", func(d: int): set_opt("fps_show", not data.fps_show))
+	label(box, "CONTROLS", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
+	row(box, "Camera", "Far" if data.far_cam else "Near", func(d: int): set_opt("far_cam", not data.far_cam))
+	label(box, "RACE", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
+	row(box, "Weather", WEATHER[data.weather], func(d: int): set_opt("weather", cyc(int(data.weather), d, WEATHER.size())))
+	row(box, "Time of day", TIMES[data.tod], func(d: int): set_opt("tod", cyc(int(data.tod), d, TIMES.size())))
+	row(box, "Rivals", LEVELS[data.level], func(d: int): set_opt("level", cyc(int(data.level), d, LEVELS.size())))
+	label(box, "AUDIO", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
+	slider(box, "Steering", "sens")
+	slider(box, "Sound", "sfx")
+	slider(box, "Music", "music")
+
+# Change one option and rebuild the screen in place: same save path as change(),
+# but it comes back to Settings instead of dumping the player in the main menu.
+func set_opt(key: String, value) -> void:
+	data[key] = value
+	sanitize()
+	save()
+	apply_quality()
+	settings()
 
 func button(parent: Node, text: String, action: Callable) -> Button:
 	var b := Button.new()
@@ -347,7 +442,7 @@ func reset_profile() -> void:
 	for path in [SAVE, SAVE_BAK, SAVE_TMP, GHOST, STAGE]:
 		DirAccess.remove_absolute(path)
 	data = fresh_data()
-	if data.quality < 0: data.quality = 0 if OS.get_memory_info().physical < 5000000000 else 2
+	if data.quality < 0: data.quality = 1 if OS.has_feature("mobile") else (0 if OS.get_memory_info().physical < 5000000000 else 2)
 	confirm_reset = false
 	save()
 	apply_quality()
@@ -425,7 +520,7 @@ func show_menu(message := "") -> void:
 	if owned: button(g, "Garage", garage)
 	else: button(g, "Buy for %d" % c.price, buy).disabled = data.credits < c.price
 	button(g, "Weather: " + WEATHER[data.weather], func(): change("weather", (data.weather + 1) % 3))
-	button(g, "Graphics: " + ["Low", "Medium", "High"][data.quality], func(): change("quality", (data.quality + 1) % 3))
+	button(g, "Settings: " + PRESETS[clampi(int(data.quality), 0, PRESETS.size() - 1)], settings)
 	button(g, "Camera: " + ("Far" if data.far_cam else "Near"), func(): change("far_cam", not data.far_cam))
 	label(g, "Best: race %.1fs, trial %.1fs, drift %d" % [data.best, data.best_trial, data.best_drift], 22)
 	if safe: button(g, "Turn safe mode off (then restart)", safe_off)
@@ -565,7 +660,20 @@ func start() -> void:
 			lamp.spot_angle = 32.0
 			lamp.light_energy = 5.0
 			c.add_child(lamp)
-		c.place(-0.04 - 0.035 * (i / 2), -3.0 if i % 2 == 0 else 3.0)
+		# Two rows of two, nine metres apart: the old grid put every car inside the
+		# one in front, which is why the field arrived at turn one as a cube of cars.
+		c.place(-0.03 - 0.045 * (i / 2), -2.6 if i % 2 == 0 else 2.6)
+		c.delay = 0.3 * i
+		if i == 0:
+			# A probe parented to the player: the paint reflects the valley instead of
+			# a flat sky colour. Only the top two presets pay for it.
+			var probe := ReflectionProbe.new()
+			probe.size = Vector3(26, 12, 26)
+			probe.update_mode = ReflectionProbe.UPDATE_ONCE
+			probe.box_projection = true
+			probe.intensity = 0.8
+			probe.visible = not safe and int(data.quality) >= 2
+			c.add_child(probe)
 		c.freeze = true
 		cars.append(c)
 	player = cars[0]
@@ -673,18 +781,20 @@ func _physics_process(dt: float) -> void:
 			if mode == 6: remaining += 25.0
 			success = leg == targets.size()
 			leg = mini(leg, targets.size() - 1)
-	var status := "%.1f s   %d FPS" % [maxf(time, 0.0), fps]
+	var status := "%.1f s   %d FPS" % [maxf(time, 0.0), fps] if data.fps_show else "%.1f s" % maxf(time, 0.0)
 	big.text = str(ceili(-time)) if time < 0.0 else ("GO" if time < 1.0 else "")
 	var tick := ceili(-time) if time < 0.0 else 0
 	if time < 1.0 and tick + 1 != beep_at:
 		beep_at = tick + 1
 		sound.shot("beep" if tick > 0 else "coin")
-	# Low preset: lower the 3D resolution if frames stay slow
-	if data.quality == 0 and time > 3.0:
-		slow = slow + dt if fps < 25.0 else 0.0
+	# Dynamic resolution: if the device cannot hold a playable rate, give up 3D
+	# resolution rather than the preset. Far less visible than dropping detail, and
+	# it is what keeps the frame rate up on a phone the preset was too generous for.
+	if time > 3.0:
+		slow = slow + dt if fps < 26.0 else maxf(0.0, slow - dt * 0.5)
 		if slow > 3.0:
 			slow = 0.0
-			get_viewport().scaling_3d_scale = maxf(0.45, get_viewport().scaling_3d_scale - 0.05)
+			get_viewport().scaling_3d_scale = maxf(0.5, get_viewport().scaling_3d_scale - 0.04)
 	var goal := "Lap %d/%d   position %d/%d" % [lap, LAPS, place, cars.size()]
 	if mode == 2: goal = "Drift score %d   time left %d" % [score, maxi(0, 90 - int(maxf(time, 0.0)))]
 	if mode == 3: goal = "Orbs %d/20   landmarks %d/4" % [data.orbs.size(), data.found.size()]
@@ -790,6 +900,6 @@ func _process(dt: float) -> void:
 	cam.position = cam.position.lerp(want, 1.0 - exp(-7.0 * dt))
 	shake = move_toward(shake, 0.0, dt * 2.0)
 	cam.look_at(player.global_position + Vector3.UP + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * shake)
-	if not safe: decor.reflect(cam, data.quality == 2 and racing)
+	if not safe: decor.reflect(cam, int(data.quality) >= 2 and racing)
 	extras.rain.position = cam.position + Vector3.UP * 9.0
 	cam.fov = 70.0 + minf(player.linear_velocity.length() * 0.3, 16.0)
