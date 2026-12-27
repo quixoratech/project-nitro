@@ -20,6 +20,12 @@ var last_v := Vector3.ZERO
 var slip := 0.0
 var wet := 1.0
 var drain := 0.35
+# Ignition: the car does not pull until it has been started. crank counts down the
+# few tenths of a second the starter motor turns, which is the beat the engine
+# sound starts on.
+var engine := false
+var crank := 0.0
+var steer_in := 0.0
 var wheels: Array[VehicleWheel3D] = []
 var rear_lamp: MeshInstance3D
 var beams: Array[MeshInstance3D] = []
@@ -303,6 +309,13 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	dust.emitting = false
 	add_child(dust)
 
+# Called by the HUD and by the keyboard action. Cranking, not starting: engine
+# becomes true a few frames later, so the sound and the RPM blip have somewhere to
+# begin.
+func start_engine() -> void:
+	if engine or crank > 0.0: return
+	crank = 0.5
+
 # Beams are only worth their fill rate when the air is dark or thick, so the game
 # decides when they exist and how strong they are.
 # The cone runs from the lamp (narrow end, at z = -half) forward (wide end), so it
@@ -340,6 +353,13 @@ func _physics_process(dt: float) -> void:
 	var back := false
 	var drift := false
 	var boost := false
+	if ai:
+		engine = true
+	if crank > 0.0:
+		crank -= dt
+		if crank <= 0.0:
+			crank = 0.0
+			engine = true
 	if ai:
 		var a := atan2(pos.z, pos.x) + 0.11
 		var l := to_local(world.track_point(a) + Vector3(cos(a), 0, sin(a)) * lane)
@@ -382,14 +402,37 @@ func _physics_process(dt: float) -> void:
 	if drift and v > 8.0: apply_torque(global_basis.y * turn * mass * 2.5)
 	nitro = clampf(nitro + dt * (-drain if boost else 0.06), 0.0, 1.0)
 	var force: float = mass * cfg.accel * 0.25
-	engine_force = gas * force if v < cfg.top else 0.0
-	if boost: engine_force = force * 1.8 if v < cfg.top * 1.3 else 0.0
+	var running: bool = engine or ai
+	engine_force = (gas * force if v < cfg.top else 0.0) if running else 0.0
+	if boost and running: engine_force = force * 1.8 if v < cfg.top * 1.3 else 0.0
 	brake = 0.0
-	if back:
-		if v > 1.0: brake = mass * 0.03
-		else: engine_force = -force * 0.5 if v > -10.0 else 0.0
-	var limit: float = cfg.steer * lerpf(1.0, 0.35, clampf(absf(v) / cfg.top, 0.0, 1.0))
-	steering = move_toward(steering, turn * limit, dt * 2.5 * sens)
+	if running and back:
+		# Brakes are a pedal, not a switch: they bite hard above walking pace and
+		# only become reverse when the car has actually stopped.
+		if v > 1.0: brake = mass * 0.055
+		else: engine_force = -force * 0.55 if v > -12.0 else 0.0
+	elif not ai and running and gas < 0.05 and v > 3.0:
+		# Engine braking, so lifting off the throttle scrubs speed the way it does
+		# in a real car instead of coasting forever.
+		engine_force = -force * 0.10
+	var speed_frac: float = clampf(absf(v) / cfg.top, 0.0, 1.0)
+	# Lock gets smaller with speed (a car does not steer 25 degrees at 200 km/h) and
+	# the wheel turns faster at low speed than at high speed.
+	var limit: float = cfg.steer * lerpf(1.0, 0.30, pow(speed_frac, 0.65))
+	var rate: float = lerpf(4.4, 2.4, speed_frac) * sens
+	if absf(turn) < 0.05:
+		# Self-centring: the wheel returns to straight on its own, quicker than it
+		# turns in, which is what stops a touch-driven car from weaving.
+		rate *= 1.5
+	steer_in = move_toward(steer_in, turn * limit, dt * rate)
+	# Slide assist: with a thumb on a button there is no way to apply the exact
+	# opposite lock, so when the player is not steering and the car is going
+	# sideways, a little of that correction is applied for them. Small on purpose:
+	# it damps a slide, it does not drive the car.
+	if not ai and not drift and slip > 2.0 and absf(turn) < 0.2:
+		var lat: float = linear_velocity.dot(global_basis.x)
+		steer_in = clampf(steer_in + lat * 0.02, -limit, limit)
+	steering = steer_in
 	for i in 4:
 		wheels[i].wheel_friction_slip = grip * (0.4 if drift and i >= 2 else 1.0)
 	dust.emitting = absf(v) > 6.0 and (drift or boost or not road)

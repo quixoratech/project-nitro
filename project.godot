@@ -54,6 +54,14 @@ reset={
 "deadzone": 0.2,
 "events": []
 }
+start_engine={
+"deadzone": 0.2,
+"events": []
+}
+camera={
+"deadzone": 0.2,
+"events": []
+}
 
 [input_devices]
 

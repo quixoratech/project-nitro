@@ -13,6 +13,9 @@ const LEVELS := ["Easy", "Normal", "Hard"]
 # Four presets, the way a racing game labels its graphics menu, plus two switches
 # people change on their own. Everything else follows the preset.
 const PRESETS := ["Low", "Medium", "High", "Ultra"]
+# Camera rigs. "Close" is the over-the-shoulder chase of a modern racer: low, just
+# behind the boot, the car in the bottom third of the frame.
+const CAM_MODES := ["Chase", "Close", "Hood", "Bumper", "Cinematic"]
 const AA_NAMES := ["Off", "FXAA", "MSAA 2x", "MSAA 4x"]
 const Routes := preload("res://routes.gd")
 const GHOST := "user://ghost.dat"
@@ -45,6 +48,11 @@ var wet_tick := 0
 # tuning happens once per launch by watching the real frame rate.
 var mobile := OS.has_feature("mobile")
 var weak: bool = OS.has_feature("mobile") or int(OS.get_memory_info().physical) < 4000000000
+var cam_mode := 0
+var orbit := 0.0
+var ign_wait := 0.0
+var ign: Button
+var cam_btn: Button
 var tuned := false
 var tune_time := 0.0
 var tune_fps := 0.0
@@ -93,7 +101,7 @@ func _ready() -> void:
 	last_stage = FileAccess.get_file_as_string(STAGE) if FileAccess.file_exists(STAGE) else ""
 	# Actions are declared in project.godot; only add default keys while they are empty
 	# so a rebinding done in the editor is never overwritten.
-	var keys := {"gas": KEY_UP, "brake": KEY_DOWN, "left": KEY_LEFT, "right": KEY_RIGHT, "nitro": KEY_SHIFT, "drift": KEY_SPACE, "reset": KEY_R}
+	var keys := {"gas": KEY_UP, "brake": KEY_DOWN, "left": KEY_LEFT, "right": KEY_RIGHT, "nitro": KEY_SHIFT, "drift": KEY_SPACE, "reset": KEY_R, "start_engine": KEY_E, "camera": KEY_C}
 	for a in keys:
 		if not InputMap.has_action(a): InputMap.add_action(a)
 		if InputMap.action_get_events(a).is_empty():
@@ -238,7 +246,7 @@ func read_json(path: String):
 func fresh_data() -> Dictionary:
 	# Built fresh every time: a shared literal would be mutated by every run
 	return {
-		"version": SAVE_VERSION,
+		"version": SAVE_VERSION, "cam": 0,
 		"credits": 0, "owned": [0], "car": 0, "best": 0.0, "quality": -1, "far_cam": false,
 		"aa": -1, "fps_show": true,
 		"up": [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
@@ -297,6 +305,7 @@ func sanitize() -> void:
 	data.sfx = clampf(num(data.sfx, 0.8), 0.0, 1.0)
 	data.music = clampf(num(data.music, 0.5), 0.0, 1.0)
 	data.far_cam = flag(data.far_cam)
+	data.cam = clampi(int(num(data.cam, 1.0 if data.far_cam else 0.0)), 0, CAM_MODES.size() - 1)
 	data.owned = int_list(data.owned, 0, Car.CARS.size())
 	if not data.owned.has(0): data.owned.push_front(0)
 	if not data.owned.has(data.car): data.car = 0
@@ -443,7 +452,7 @@ func settings() -> void:
 	row(box, "Anti-aliasing", "Auto (" + AA_NAMES[[0, 1, 2, 3][q]] + ")" if aa < 0 else AA_NAMES[aa], func(d: int): set_opt("aa", cyc(aa, d, AA_NAMES.size() + 1) - 1))
 	row(box, "Show FPS", "On" if data.fps_show else "Off", func(d: int): set_opt("fps_show", not data.fps_show))
 	label(box, "CONTROLS", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
-	row(box, "Camera", "Far" if data.far_cam else "Near", func(d: int): set_opt("far_cam", not data.far_cam))
+	row(box, "Camera", CAM_MODES[data.cam], func(d: int): set_opt("cam", cyc(int(data.cam), d, CAM_MODES.size())))
 	label(box, "RACE", 32).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
 	row(box, "Weather", WEATHER[data.weather], func(d: int): set_opt("weather", cyc(int(data.weather), d, WEATHER.size())))
 	row(box, "Time of day", TIMES[data.tod], func(d: int): set_opt("tod", cyc(int(data.tod), d, TIMES.size())))
@@ -581,7 +590,7 @@ func show_menu(message := "") -> void:
 	else: button(g, "Buy for %d" % c.price, buy).disabled = data.credits < c.price
 	button(g, "Weather: " + WEATHER[data.weather], func(): change("weather", (data.weather + 1) % 3))
 	button(g, "Settings: " + PRESETS[clampi(int(data.quality), 0, PRESETS.size() - 1)], settings)
-	button(g, "Camera: " + ("Far" if data.far_cam else "Near"), func(): change("far_cam", not data.far_cam))
+	button(g, "Camera: " + CAM_MODES[data.cam], func(): change("cam", (int(data.cam) + 1) % CAM_MODES.size()))
 	label(g, "Best: race %.1fs, trial %.1fs, drift %d" % [data.best, data.best_trial, data.best_drift], 22)
 	if safe: button(g, "Turn safe mode off (then restart)", safe_off)
 	if confirm:
@@ -697,6 +706,19 @@ func touch(action: String, text: String, pos: Vector2, size := Vector2(150, 130)
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	ui.add_child(b)
 
+# The ignition button, the keyboard action and the auto-start all come through here
+func ignite() -> void:
+	if not is_instance_valid(player) or player.engine or player.crank > 0.0: return
+	player.start_engine()
+	sound.shot("beep")
+	ign_wait = 0.0
+
+func cycle_cam() -> void:
+	cam_mode = (cam_mode + 1) % CAM_MODES.size()
+	data.cam = cam_mode
+	save()
+	if is_instance_valid(cam_btn): cam_btn.text = "CAM " + CAM_MODES[cam_mode]
+
 func start() -> void:
 	mark("race start")
 	clear_ui()
@@ -749,6 +771,9 @@ func start() -> void:
 	ghost.hide()
 	if mode == 3 and start_a >= 0.0: player.place(start_a, 0.0)
 	time = -3.0
+	cam_mode = clampi(int(data.cam), 0, CAM_MODES.size() - 1)
+	orbit = 0.0
+	ign_wait = 0.0
 	racing = true
 	finished = false
 	marker.visible = mode != 2 and mode != 3
@@ -794,6 +819,19 @@ func start() -> void:
 	touch("nitro", "NITRO", Vector2(s.x - 95, s.y - 235))
 	touch("drift", "DRIFT", Vector2(s.x - 260, s.y - 235))
 	touch("reset", "RESET", Vector2(80, 230), Vector2(120, 70))
+	# Camera and ignition sit under the left thumb, away from the driving buttons:
+	# both are things you press once, not things you hold while cornering.
+	cam_btn = button(ui, "CAM " + CAM_MODES[clampi(cam_mode, 0, CAM_MODES.size() - 1)], cycle_cam)
+	cam_btn.custom_minimum_size = Vector2(150, 66)
+	cam_btn.size = Vector2(150, 66)
+	cam_btn.position = Vector2(14, 300)
+	var ign_size := Vector2(380, 104)
+	ign = button(ui, "START ENGINE", ignite)
+	ign.custom_minimum_size = ign_size
+	ign.size = ign_size
+	ign.position = Vector2(s.x * 0.5 - ign_size.x * 0.5, s.y * 0.62)
+	ign.add_theme_font_size_override("font_size", 44)
+	ign.visible = not player.engine
 	var p := button(ui, "Pause", func(): get_tree().paused = not get_tree().paused)
 	p.custom_minimum_size = Vector2(120, 70)
 	p.size = Vector2(120, 70)
@@ -812,6 +850,15 @@ func progress(c) -> float:
 func _physics_process(dt: float) -> void:
 	if not racing: return
 	time += dt
+	# The lights do not count down until the engine is running. Holding the start
+	# line is what makes pressing the ignition mean anything, and the fifteen-second
+	# fallback means a player who never finds the button still gets to race.
+	if time < 0.0 and is_instance_valid(player) and not player.engine:
+		time = -3.0
+		ign_wait += dt
+		if ign_wait > 15.0: player.start_engine()
+	if Input.is_action_just_pressed("start_engine"): ignite()
+	if Input.is_action_just_pressed("camera"): cycle_cam()
 	if mode == 1 and time >= 0.0: replay()
 	if time > 10.0: mark("racing fine")
 	var place := 1
@@ -847,6 +894,9 @@ func _physics_process(dt: float) -> void:
 			leg = mini(leg, targets.size() - 1)
 	var status := "%.1f s   %d FPS" % [maxf(time, 0.0), fps] if data.fps_show else "%.1f s" % maxf(time, 0.0)
 	big.text = str(ceili(-time)) if time < 0.0 else ("GO" if time < 1.0 else "")
+	if is_instance_valid(player) and not player.engine:
+		big.text = "START THE ENGINE" if player.crank <= 0.0 else "IGNITION"
+	if is_instance_valid(ign): ign.visible = not player.engine
 	var tick := ceili(-time) if time < 0.0 else 0
 	if time < 1.0 and tick + 1 != beep_at:
 		beep_at = tick + 1
@@ -883,10 +933,11 @@ func _physics_process(dt: float) -> void:
 	if mode == 3: goal = "Orbs %d/20   landmarks %d/4" % [data.orbs.size(), data.found.size()]
 	if mode == 4: goal = "Checkpoints %d   time left %d" % [player.passed, ceili(remaining)]
 	if mode >= 5: goal = "%s %d/%d   time left %d" % ["Flag" if mode == 5 else "Parcel stop", leg, targets.size(), ceili(remaining)]
-	info.text = "%d km/h   gear %d   %d rpm\n%s\n%s" % [kmh, gear, rpm, goal, status + "   car %d%%" % player.health]
+	var engine_state: String = "" if player.engine else "   ENGINE OFF"
+	info.text = "%d km/h   gear %d   %d rpm%s\n%s\n%s" % [kmh, gear, rpm, engine_state, goal, status + "   car %d%%" % player.health]
 	bar.value = player.nitro
 	map.queue_redraw()
-	sound.loop("engine", true, 0.7 + rpm / 4000.0 + gear * 0.08)
+	sound.loop("engine", player.engine, 0.7 + rpm / 4000.0 + gear * 0.08)
 	if (mode < 2 and player.passed >= LAPS * CPS) or (mode == 2 and time > 90.0) or (mode == 4 and (remaining <= 0.0 or player.passed >= LAPS * CPS)) or (mode >= 5 and (success or remaining <= 0.0)): finish(place, success)
 
 # Ten samples a second: x, y, z and heading
@@ -1020,21 +1071,55 @@ func finish(place: int, success := false) -> void:
 	var result: String = "P%d in %.1f s" % [place, time] if mode == 0 else MODES[mode] + (" failed" if mode >= 5 and not success else " done")
 	show_menu("%s, +%d. " % [result, reward])
 
+# One function per rig, all returning [transform, fov, rigid, lag, look_at].
+# Chase/Close are smoothed in world space so a slide does not spin the camera;
+# Hood/Bumper are rigid in car space, which is what makes them read as onboard.
+func chase_rig(mode: int, dt: float) -> Array:
+	var xf: Transform3D = player.global_transform
+	match clampi(mode, 0, 3):
+		0: # Chase: a little further back and up, the classic third person
+			var back_a: Vector3 = -xf.basis.z
+			back_a.y = 0.0
+			back_a = back_a.normalized() if back_a.length() > 0.01 else Vector3.BACK
+			var want_a: Vector3 = player.global_position + back_a * 8.8 + Vector3.UP * 3.4
+			return [Transform3D(Basis(), want_a), 62.0, false, 6.5, player.global_position + Vector3.UP * 1.5]
+		1: # Close: low and tight, the car filling the bottom third of the frame
+			var back_b: Vector3 = -xf.basis.z
+			back_b.y = 0.0
+			back_b = back_b.normalized() if back_b.length() > 0.01 else Vector3.BACK
+			var want_b: Vector3 = player.global_position + back_b * 5.9 + Vector3.UP * 2.05
+			return [Transform3D(Basis(), want_b), 70.0, false, 9.0, player.global_position + Vector3.UP * 1.05]
+		2: # Hood: on the bonnet line, looking over the wings
+			var off := Vector3(0.0, 1.18, -0.15)
+			return [Transform3D(xf.basis, xf * off), 76.0, true, 0.0, xf * (off + Vector3(0.0, -0.02, -30.0))]
+	# Bumper: at the road, the fastest-reading camera in the game
+	var off := Vector3(0.0, 0.55, -player.half_len - 0.35)
+	return [Transform3D(xf.basis, xf * off), 82.0, true, 0.0, xf * (off + Vector3(0.0, 0.05, -30.0))]
+
+func orbit_rig(dt: float) -> Array:
+	orbit += dt * 0.42
+	var d: float = 9.0 + 2.2 * sin(orbit * 0.8)
+	var at: Vector3 = player.global_position + Vector3(cos(orbit), 0.62, sin(orbit)) * d
+	return [Transform3D(Basis(), at), 55.0, false, 3.5, player.global_position + Vector3.UP * 1.1]
+
 func _process(dt: float) -> void:
 	if not is_instance_valid(player):
 		# No race: make sure a smear from the last one is not left on screen
 		blur_amount = 0.0
 		update_blur()
 		return
-	var back: Vector3 = -player.global_basis.z
-	back.y = 0
-	var d := 11.0 if data.far_cam else 7.5
-	var want: Vector3 = player.global_position + back.normalized() * d + Vector3.UP * d * 0.4
-	cam.position = cam.position.lerp(want, 1.0 - exp(-7.0 * dt))
+	var speed: float = player.linear_velocity.length()
+	var rig := orbit_rig(dt) if cam_mode >= 4 else chase_rig(cam_mode, dt)
+	var fov: float = rig[1] + minf(speed * 0.34, 18.0)
 	shake = move_toward(shake, 0.0, dt * 2.0)
-	cam.look_at(player.global_position + Vector3.UP + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * shake)
+	var jitter := Vector3(randf() - 0.5, randf() - 0.5, 0.0) * shake
+	if rig[2]: # the rig already set the transform: hood and bumper cameras ride the car
+		cam.global_transform = rig[0]
+	else:
+		cam.position = cam.position.lerp(rig[0].origin, 1.0 - exp(-rig[3] * dt))
+	cam.look_at(rig[4] + jitter)
+	cam.fov = fov
 	if not safe: decor.reflect(cam, int(data.quality) >= 2 and racing)
 	extras.rain.position = cam.position + Vector3.UP * 9.0
-	cam.fov = 70.0 + minf(player.linear_velocity.length() * 0.3, 16.0)
 	update_wet()
 	update_blur()
