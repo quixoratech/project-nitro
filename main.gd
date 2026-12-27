@@ -6,7 +6,8 @@ const Extras := preload("res://extras.gd")
 const Minimap := preload("res://minimap.gd")
 const MODES := ["Circuit race", "Time trial", "Drift challenge", "Exploration", "Checkpoint rush", "Off-road challenge", "Delivery run"]
 const WEATHER := ["Clear", "Rain", "Fog"]
-const PAINTS := [Color.TRANSPARENT, Color.ORANGE, Color.PURPLE, Color.WHITE, Color(0.05, 0.05, 0.06)]
+const PAINTS := [Color.TRANSPARENT, Color.ORANGE, Color.PURPLE, Color.WHITE, Color(0.05, 0.05, 0.06),
+	Color(0.85, 0.72, 0.25), Color(0.1, 0.55, 0.62), Color(0.45, 0.05, 0.08)]
 const Scenery := preload("res://scenery.gd")
 const TIMES := ["Day", "Sunset", "Night"]
 const LEVELS := ["Easy", "Normal", "Hard"]
@@ -51,12 +52,18 @@ var weak: bool = OS.has_feature("mobile") or int(OS.get_memory_info().physical) 
 var cam_mode := 0
 var orbit := 0.0
 var ign_wait := 0.0
+var floor_scale := 0.55
 var ign: Button
 var cam_btn: Button
+var cam_tag: Label
+var big_speed: Label
+var gear_tag: Label
 var tuned := false
 var tune_time := 0.0
 var tune_fps := 0.0
 var tune_frames := 0
+var scale_ceiling := 1.0
+var res_up := 0.0
 var sun := DirectionalLight3D.new()
 var fill := DirectionalLight3D.new()
 var env := Environment.new()
@@ -342,7 +349,11 @@ func apply_quality() -> void:
 	# error at that point would leave the game with no UI at all.
 	var q: int = clampi(0 if safe else int(data.quality), 0, PRESETS.size() - 1)
 	var vp := get_viewport()
-	vp.scaling_3d_scale = [0.6, 0.75, 0.9, 1.0][q]
+	# Low renders 3D at 55% of the screen and lets the UI stay sharp: on a 720p phone
+	# that is the difference between 30 and 45 frames, and the car is the only object
+	# close enough for anyone to notice the softening.
+	vp.scaling_3d_scale = [0.55, 0.72, 0.88, 1.0][q]
+	scale_ceiling = vp.scaling_3d_scale
 	Engine.max_fps = [30, 45, 60, 60][q]
 	# Anti-aliasing: the preset picks one, unless the player overrode it
 	var aa: int = clampi(int(data.aa), -1, AA_NAMES.size() - 1)
@@ -367,12 +378,22 @@ func apply_quality() -> void:
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.1
 	# World detail: grass, city lights and the draw distance
+	# The world is still building when this runs on the first frame, so the wish is
+	# stored on the world and honoured when the grass is actually created.
+	world.grass_want = q > 0
 	if world.has_node("grass"): world.get_node("grass").visible = q > 0
-	if world.city_mat != null:
-		world.city_mat.set_shader_parameter("night", [0.12, 0.3, 0.75][clampi(int(data.tod), 0, 2)])
+	world.night = [0.12, 0.3, 0.75][clampi(int(data.tod), 0, 2)]
+	if world.lamp_mat != null:
+		# Lamp heads: a dim warm bulb by day, the main source of light after dark
+		world.lamp_mat.emission_energy_multiplier = [0.25, 0.9, 2.4][clampi(int(data.tod), 0, 2)]
+	if world.city_mat != null: world.city_mat.set_shader_parameter("night", world.night)
+	if world.far_mat != null: world.far_mat.set_shader_parameter("night", world.night)
 	if decor.water != null: decor.water.visible = q >= 1
 	env.fog_density = [0.007, 0.0045, 0.003, 0.0022][q]
-	cam.far = [220.0, 320.0, 460.0, 620.0][q]
+	cam.far = [180.0, 300.0, 460.0, 620.0][q]
+	# Two shader switches that exist only for the bottom preset
+	if world.ground is ShaderMaterial: world.ground.set_shader_parameter("detail_layers", 1.0 if q >= 1 else 0.0)
+	if env.sky != null: env.sky.sky_material.set_shader_parameter("cloud_detail", 1.0 if q >= 1 else 0.0)
 	if data.weather == 2: env.fog_density *= 3.0
 	extras.rain.amount = [90, 200, 320, 460][q]
 	extras.rain.emitting = data.weather == 1 and not safe
@@ -401,7 +422,9 @@ func apply_quality() -> void:
 	# longer and brighter on the presets that can afford the fill rate.
 	if is_instance_valid(player):
 		var dark: bool = t == 2 or data.weather != 0
-		player.show_beams(dark and not safe, [0.1, 0.14, 0.18, 0.22][q], [10.0, 13.0, 16.0, 20.0][q])
+		# Beams are two big additive cones: on the bottom preset they are pure fill
+		# rate, so there they are simply absent.
+		player.show_beams(dark and not safe and q >= 1, [0.1, 0.14, 0.18, 0.22][q], [10.0, 13.0, 16.0, 20.0][q])
 	blur_rect.visible = q >= 1 and not safe
 	road_mirror.size = [Vector2i(160, 90), Vector2i(224, 126), Vector2i(288, 162), Vector2i(384, 216)][q]
 	sound.volumes(data.sfx, data.music)
@@ -703,6 +726,55 @@ func buy() -> void:
 		save()
 	show_menu()
 
+# The icons are drawn by tools/make_icons.py and cached once: twelve loads is twelve
+# files, not twelve textures per race. Missing art falls back to a text button, so a
+# broken import is a plain HUD rather than an invisible control.
+static var icons := {}
+
+func icon(name: String) -> Texture2D:
+	if not icons.has(name):
+		var path := "res://ui/%s.png" % name
+		icons[name] = load(path) if ResourceLoader.exists(path) else null
+	return icons[name]
+
+# A held button. TouchScreenButton is used rather than a Control because it keeps its
+# own press handling through a finger sliding off it, which is the case that leaves a
+# throttle stuck on.
+func pad(action: String, art: String, pos: Vector2, width := 170.0) -> void:
+	var tex := icon(art)
+	if tex == null:
+		touch(action, action.to_upper(), pos, Vector2(width, width * 0.8))
+		return
+	var b := TouchScreenButton.new()
+	var k: float = width / float(tex.get_width())
+	b.scale = Vector2.ONE * k
+	# The shape lives in the node's local space, so it is the texture's size (plus a
+	# little forgiveness for a thumb), not the on-screen size: multiplying both the
+	# node and the shape by the scale would shrink the touch area by the square.
+	b.shape = RectangleShape2D.new()
+	b.shape.size = Vector2(tex.get_width(), tex.get_height()) * 1.12
+	b.position = pos
+	b.action = action
+	b.passby_press = true
+	b.texture_normal = tex
+	ui.add_child(b)
+
+# A button you press once: it gets a real icon and a label, and it is a Control so the
+# press feedback and the pause behaviour work like every other button in the game.
+func hud_button(art: String, text: String, action: Callable, at: Vector2, size: Vector2) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.icon = icon(art)
+	b.custom_minimum_size = size
+	b.size = size
+	b.position = at
+	b.add_theme_font_size_override("font_size", 28)
+	b.add_theme_constant_override("icon_max_width", int(minf(size.y * 0.8, 72.0)))
+	b.pressed.connect(action, CONNECT_DEFERRED)
+	b.process_mode = Node.PROCESS_MODE_ALWAYS
+	ui.add_child(b)
+	return b
+
 func touch(action: String, text: String, pos: Vector2, size := Vector2(150, 130)) -> void:
 	var b := TouchScreenButton.new()
 	b.shape = RectangleShape2D.new()
@@ -733,7 +805,8 @@ func cycle_cam() -> void:
 	cam_mode = (cam_mode + 1) % CAM_MODES.size()
 	data.cam = cam_mode
 	save()
-	if is_instance_valid(cam_btn): cam_btn.text = "CAM " + CAM_MODES[cam_mode]
+	if is_instance_valid(cam_btn): cam_btn.text = "" if icon("cam") != null else CAM_MODES[cam_mode]
+	if is_instance_valid(cam_tag): cam_tag.text = CAM_MODES[cam_mode]
 
 func start() -> void:
 	mark("race start")
@@ -816,9 +889,33 @@ func start() -> void:
 	big.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	beep_at = 0
 	slow = 0.0
+	# The speed readout is the one number a player looks at, so it gets the middle of
+	# the top of the screen at a size you can read at a glance, with the gear beside
+	# it and the nitro bar underneath.
+	big_speed = label(ui, "0", 96)
+	big_speed.position = Vector2(s.x * 0.5 - 200, 2)
+	big_speed.size = Vector2(400, 110)
+	big_speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var unit := label(ui, "KM/H", 24)
+	unit.position = Vector2(s.x * 0.5 - 200, 96)
+	unit.size = Vector2(400, 30)
+	unit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	unit.add_theme_color_override("font_color", Color(1.0, 0.72, 0.2))
+	gear_tag = label(ui, "N", 40)
+	gear_tag.position = Vector2(s.x * 0.5 + 110, 34)
+	gear_tag.size = Vector2(80, 50)
+	gear_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bar = ProgressBar.new()
-	bar.position = Vector2(24, 150)
-	bar.size = Vector2(300, 24)
+	bar.position = Vector2(s.x * 0.5 - 150, 132)
+	bar.size = Vector2(300, 14)
+	var filled := StyleBoxFlat.new()
+	filled.bg_color = Color(0.2, 0.85, 1.0, 0.95)
+	filled.set_corner_radius_all(7)
+	var empty := StyleBoxFlat.new()
+	empty.bg_color = Color(0.05, 0.08, 0.14, 0.75)
+	empty.set_corner_radius_all(7)
+	bar.add_theme_stylebox_override("fill", filled)
+	bar.add_theme_stylebox_override("background", empty)
 	bar.max_value = 1.0
 	bar.step = 0.01
 	bar.show_percentage = false
@@ -828,36 +925,25 @@ func start() -> void:
 	map.position = Vector2(s.x - 200, 190 if s.y > 900 else 130)
 	map.scale = Vector2(0.8, 0.8)
 	ui.add_child(map)
-	touch("left", "LEFT", Vector2(95, s.y - 90))
-	touch("right", "RIGHT", Vector2(260, s.y - 90))
-	touch("gas", "GAS", Vector2(s.x - 95, s.y - 90))
-	touch("brake", "BRAKE", Vector2(s.x - 260, s.y - 90))
-	touch("nitro", "NITRO", Vector2(s.x - 95, s.y - 235))
-	touch("drift", "DRIFT", Vector2(s.x - 260, s.y - 235))
-	touch("reset", "RESET", Vector2(80, 230), Vector2(120, 70))
-	# Camera and ignition sit under the left thumb, away from the driving buttons:
-	# both are things you press once, not things you hold while cornering.
-	cam_btn = button(ui, "CAM " + CAM_MODES[clampi(cam_mode, 0, CAM_MODES.size() - 1)], cycle_cam)
-	cam_btn.custom_minimum_size = Vector2(150, 66)
-	cam_btn.size = Vector2(150, 66)
-	cam_btn.position = Vector2(14, 300)
-	var ign_size := Vector2(380, 104)
-	ign = button(ui, "START ENGINE", ignite)
-	ign.custom_minimum_size = ign_size
-	ign.size = ign_size
-	ign.position = Vector2(s.x * 0.5 - ign_size.x * 0.5, s.y * 0.62)
-	ign.add_theme_font_size_override("font_size", 44)
+	# Thumbs live in the bottom corners. Steering on the left, pedals on the right and
+	# the two "once" buttons above them, all drawn as icons so the screen reads at a
+	# glance instead of at a squint.
+	pad("left", "left", Vector2(126, s.y - 128), 176.0)
+	pad("right", "right", Vector2(318, s.y - 128), 176.0)
+	pad("gas", "gas", Vector2(s.x - 126, s.y - 128), 186.0)
+	pad("brake", "brake", Vector2(s.x - 316, s.y - 128), 168.0)
+	pad("nitro", "nitro", Vector2(s.x - 126, s.y - 320), 150.0)
+	pad("drift", "drift", Vector2(s.x - 306, s.y - 320), 150.0)
+	pad("reset", "reset", Vector2(104, 262), 124.0)
+	cam_btn = hud_button("cam", "", cycle_cam, Vector2(16, 328), Vector2(112, 70))
+	cam_btn.tooltip_text = "Camera"
+	ign = hud_button("engine", "START", ignite, Vector2(s.x * 0.5 - 150, s.y * 0.62), Vector2(300, 100))
+	ign.add_theme_font_size_override("font_size", 40)
 	ign.visible = not player.engine
-	var p := button(ui, "Pause", func(): get_tree().paused = not get_tree().paused)
-	p.custom_minimum_size = Vector2(120, 70)
-	p.size = Vector2(120, 70)
-	p.position = Vector2(s.x - 140, 8)
-	p.process_mode = Node.PROCESS_MODE_ALWAYS
-	var q := button(ui, "Menu", show_menu)
-	q.custom_minimum_size = Vector2(120, 70)
-	q.size = Vector2(120, 70)
-	q.position = Vector2(s.x - 280, 8)
-	q.process_mode = Node.PROCESS_MODE_ALWAYS
+	hud_button("pause", "", func(): get_tree().paused = not get_tree().paused, Vector2(s.x - 132, 8), Vector2(112, 76))
+	hud_button("menu", "", show_menu, Vector2(s.x - 256, 8), Vector2(112, 76))
+	cam_tag = label(ui, CAM_MODES[clampi(cam_mode, 0, CAM_MODES.size() - 1)], 20)
+	cam_tag.position = Vector2(20, 400)
 
 func progress(c) -> float:
 	var t: Vector3 = world.track_point(TAU * (c.passed % CPS) / CPS)
@@ -873,9 +959,14 @@ func _physics_process(dt: float) -> void:
 		time = -3.0
 		ign_wait += dt
 		# Pressing the throttle is also a way to start: a player who does not read
-		# the button should drive, not sit on the line. Eight seconds covers someone
+		# the button should drive, not sit on the line. Two seconds covers someone
 		# who is looking for the ignition instead.
-		if ign_wait > 8.0 or Input.is_action_pressed("gas"): player.start_engine()
+		if ign_wait > 2.0 or Input.is_action_pressed("gas"): player.start_engine()
+		# And it must never be possible to sit here: if the starter has been cranking
+		# for a second, finish it, and if the engine is somehow still off after six
+		# seconds, switch it on. Being stuck on the line is worse than a missing beat.
+		if player.crank > 0.0 and ign_wait > 1.0: player.engine = true
+		if ign_wait > 6.0: player.engine = true
 	if Input.is_action_just_pressed("start_engine"): ignite()
 	if Input.is_action_just_pressed("camera"): cycle_cam()
 	if mode == 1 and time >= 0.0: replay()
@@ -892,7 +983,8 @@ func _physics_process(dt: float) -> void:
 		if c != player and progress(c) > progress(player): place += 1
 	feel(dt)
 	marker.position = world.track_point(TAU * (player.passed % CPS) / CPS) + Vector3.UP * 15.0
-	var kmh: float = absf(player.linear_velocity.dot(player.global_basis.z)) * 3.6
+	var v_signed: float = player.linear_velocity.dot(player.global_basis.z)
+	var kmh: float = absf(v_signed) * 3.6
 	var gear := mini(int(kmh / 35.0) + 1, 6)
 	var rpm := 900 + int(fmod(kmh, 35.0) / 35.0 * 6000.0)
 	var lap := clampi(player.passed / CPS + 1, 1, LAPS)
@@ -943,15 +1035,27 @@ func _physics_process(dt: float) -> void:
 	# resolution rather than the preset. Far less visible than dropping detail, and
 	# it is what keeps the frame rate up on a phone the preset was too generous for.
 	if time > 3.0:
+		var vps := get_viewport()
 		slow = slow + dt if fps < 26.0 else maxf(0.0, slow - dt * 0.5)
 		if slow > 3.0:
 			slow = 0.0
-			get_viewport().scaling_3d_scale = maxf(0.5, get_viewport().scaling_3d_scale - 0.04)
+			vps.scaling_3d_scale = maxf(0.42, vps.scaling_3d_scale - 0.05)
+		elif fps > 48.0 and vps.scaling_3d_scale < scale_ceiling:
+			# Give the resolution back when the frame budget has room. Without this
+			# one bad moment early in a race left the game permanently soft.
+			res_up += dt
+			if res_up > 2.5:
+				res_up = 0.0
+				vps.scaling_3d_scale = minf(scale_ceiling, vps.scaling_3d_scale + 0.05)
+		else:
+			res_up = 0.0
 	var goal := "Lap %d/%d   position %d/%d" % [lap, LAPS, place, cars.size()]
 	if mode == 2: goal = "Drift score %d   time left %d" % [score, maxi(0, 90 - int(maxf(time, 0.0)))]
 	if mode == 3: goal = "Orbs %d/20   landmarks %d/4" % [data.orbs.size(), data.found.size()]
 	if mode == 4: goal = "Checkpoints %d   time left %d" % [player.passed, ceili(remaining)]
 	if mode >= 5: goal = "%s %d/%d   time left %d" % ["Flag" if mode == 5 else "Parcel stop", leg, targets.size(), ceili(remaining)]
+	if is_instance_valid(big_speed): big_speed.text = "%d" % int(kmh)
+	if is_instance_valid(gear_tag): gear_tag.text = "N" if absf(v_signed) < 1.0 else str(gear)
 	var engine_state: String = "" if player.engine else "   ENGINE OFF"
 	info.text = "%d km/h   gear %d   %d rpm%s\n%s\n%s" % [kmh, gear, rpm, engine_state, goal, status + "   car %d%%" % player.health]
 	bar.value = player.nitro
@@ -1136,7 +1240,12 @@ func _process(dt: float) -> void:
 		cam.global_transform = rig[0]
 	else:
 		cam.position = cam.position.lerp(rig[0].origin, 1.0 - exp(-rig[3] * dt))
-	cam.look_at(rig[4] + jitter)
+	# look_at() refuses a direction parallel to its up vector, which is a rolled car
+	# on the hood camera. Keep the last good orientation instead of spamming errors.
+	var focus: Vector3 = rig[4] + jitter
+	var to_focus: Vector3 = focus - cam.global_position
+	if to_focus.length() > 0.01 and absf(to_focus.normalized().dot(Vector3.UP)) < 0.995:
+		cam.look_at(focus)
 	cam.fov = fov
 	if not safe: decor.reflect(cam, int(data.quality) >= 2 and racing)
 	extras.rain.position = cam.position + Vector3.UP * 9.0

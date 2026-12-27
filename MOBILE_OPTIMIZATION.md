@@ -33,3 +33,24 @@ only on High and above; a reflection probe follows the player on the same preset
 Streamed chunk loading, occlusion culling, mesh LOD beyond the near/far terrain split,
 and object pooling beyond the fixed particle emitters. Reflections are a second camera
 mirroring into the water only, and only on High.
+
+## What the bottom preset actually turns off (1.4)
+
+| Feature | Low | Medium | High | Ultra |
+| --- | --- | --- | --- | --- |
+| 3D render scale | 0.55 (drops to 0.42, recovers to 0.55) | 0.72 | 0.88 | 1.0 |
+| Draw distance | 180 m | 300 m | 460 m | 620 m |
+| Shadows | off | 2 splits, 65 m | 4 splits, 100 m | 4 splits, 150 m |
+| Terrain second detail layer | off | on | on | on |
+| Sky second cloud layer + halo | off | on | on | on |
+| Headlight beams | off | on | on | on |
+| Grass | off | on | on | on |
+| Reflection probe | off | off | on | on |
+| Road mirror (wet) | off | off | on (non-mobile) | on |
+| Motion blur | off | on | on | on |
+| Bloom | off | off | on | on |
+
+The frame-rate governor starts at whichever preset was saved, drops the 3D scale by
+0.05 after three seconds under 26 fps, and gives it back after two and a half seconds
+above 48. It never changes the preset during a race: the preset is tuned once, four
+seconds in, and then saved.

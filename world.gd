@@ -54,13 +54,25 @@ var amps := [7.0, 30.0, 10.0, 2.0]
 var grips := [0.7, 0.65, 0.8, 0.95]
 var grounds := [Color(0.76, 0.6, 0.35), Color(0.42, 0.43, 0.47), Color(0.2, 0.45, 0.18), Color(0.1, 0.1, 0.16)]
 var sand_col := Color(0.38, 0.29, 0.2)
+# How lit the city windows are. main.gd sets this from the time of day; the material
+# is created later than that (the world yields while it builds), so it is stored here
+# and applied when the facade material is first made.
+var night := 0.25
 var with_city := true
 var trees_per := 9
 var grass_count := 2400
+# False on the bottom preset: grass is 1,200 little meshes of fill rate for a detail
+# nobody sees at 300 km/h.
+var grass_want := true
 var noise := FastNoiseLite.new()
 var safe := false
 var ground: Material
 var city_mat: ShaderMaterial
+# Lamp heads: an emissive material kept here so main.gd can dim it by time of day.
+var lamp_mat: StandardMaterial3D
+# The distant skyline's facade, kept separate from the city's so it can be found by
+# tests and tuned on its own.
+var far_mat: ShaderMaterial
 # Set by main.gd before this node enters the tree: a phone gets fewer obstacles,
 # fewer collision bodies and less grass so both startup and the frame budget fit.
 var lite := false
@@ -161,10 +173,19 @@ func _ready() -> void:
 			# main thread for seconds on a phone, which Android reports as an ANR and
 			# kills the app: that is a crash with no error in it.
 			if built % 8 == 0: await get_tree().process_frame
+	# Each of these builds hundreds of instances. Yielding between them is the
+	# difference between one four-hundred-millisecond frame (which Android may kill
+	# the app for) and five ordinary ones.
 	if not safe: scatter()
+	await get_tree().process_frame
 	if not safe and with_city: city()
+	await get_tree().process_frame
 	tunnel()
+	await get_tree().process_frame
 	if not safe: grass()
+	await get_tree().process_frame
+	if not safe: street()
+	await get_tree().process_frame
 	border()
 
 func terrain(cx: int, cz: int, res: int, mid: Vector3) -> MeshInstance3D:
@@ -265,7 +286,9 @@ func city() -> void:
 			placed += 1
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		if city_mat == null: city_mat = Look.facade()
+		if city_mat == null:
+			city_mat = Look.facade()
+			city_mat.set_shader_parameter("night", night)
 		mmi.material_override = city_mat
 		mmi.visibility_range_end = 700.0
 		add_child(mmi)
@@ -324,7 +347,8 @@ func grass() -> void:
 		var p := Vector3(cos(a) * r, 0, sin(a) * r)
 		p.y = height(p.x, p.z)
 		var i := region(p)
-		if i == 3: p.y = -100.0
+		# The neon quarter has no grass, but only where there is a city to have one
+		if i == 3 and with_city: p.y = -100.0
 		mm.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.6, 1.4)), p))
 		mm.set_instance_color(n, [Color(0.55, 0.4, 0.14), Color(0.35, 0.33, 0.22), Color(0.1, 0.3, 0.05), Color.BLACK][i])
 	var mmi := MultiMeshInstance3D.new()
@@ -334,6 +358,7 @@ func grass() -> void:
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mmi.material_override = m
 	mmi.visibility_range_end = 400.0
+	mmi.visible = grass_want
 	add_child(mmi)
 
 func tunnel() -> void:
@@ -411,7 +436,8 @@ func border() -> void:
 		var xf := Transform3D(Basis(basis.x, basis.y, basis.z * span), mid)
 		mm.set_instance_transform(n, xf)
 		mm.set_instance_color(n, Color(0.86, 0.86, 0.88) * rng.randf_range(0.9, 1.08))
-		band_mm.set_instance_transform(n, Transform3D(basis, mid + Vector3.UP * 0.0))
+		# Same stretch as the barrier, or the band is one short block every 19 metres
+		band_mm.set_instance_transform(n, Transform3D(Basis(basis.x, basis.y, basis.z * span), mid))
 		# Alternate the band so the edge reads as a marking rather than a fence
 		band_mm.set_instance_color(n, Color(1.0, 0.62, 0.1) if n % 2 == 0 else Color(0.9, 0.9, 0.92))
 		solid(body, Transform3D(basis, mid + Vector3.UP * 1.2), Vector3(0.7, 2.6, span))
@@ -429,3 +455,141 @@ func border() -> void:
 # last-resort clamp, so even a physics glitch cannot put a car outside the ring.
 func out_of_bounds(p: Vector3) -> bool:
 	return Vector2(p.x, p.z).length() > edge_r(atan2(p.z, p.x)) + 2.5
+
+# Street furniture, because a road with nothing beside it is a ribbon on a hillside.
+# Lamp posts down both sides with heads that glow after dark, marker boards on the
+# outside of the tightest corners, and a distant skyline behind the fog so the horizon
+# is not empty. Four instanced meshes in total.
+func street() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5150
+	# One lamp post: column, arm and a shallow shade over the head
+	var post := SurfaceTool.new()
+	post.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(post, Vector3(0, 3.6, 0), Vector3(0.17, 7.2, 0.17), Color(0.36, 0.37, 0.4))
+	Look.hull(post, Vector3(0, 0.25, 0), Vector3(0.44, 0.5, 0.44), Color(0.3, 0.3, 0.32))
+	Look.hull(post, Vector3(0, 7.15, 0.55), Vector3(0.14, 0.14, 1.3), Color(0.36, 0.37, 0.4))
+	Look.hull(post, Vector3(0, 7.0, 1.15), Vector3(0.62, 0.2, 0.5), Color(0.28, 0.28, 0.3))
+	var count := 34 if lite else 54
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = post.commit()
+	mm.instance_count = count
+	var heads := MultiMesh.new()
+	heads.transform_format = MultiMesh.TRANSFORM_3D
+	heads.use_colors = true
+	var bulb := SurfaceTool.new()
+	bulb.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(bulb, Vector3.ZERO, Vector3(0.46, 0.1, 0.34), Color.WHITE)
+	heads.mesh = bulb.commit()
+	heads.instance_count = count
+	for n in count:
+		var a: float = n * TAU / float(count)
+		var side: float = 1.0 if n % 2 == 0 else -1.0
+		var out := Vector3(cos(a), 0, sin(a))
+		var p: Vector3 = Vector3(out.x, 0, out.z) * (track_r(a) + side * 11.6)
+		p.y = height(p.x, p.z) - 0.1
+		# Facing the road, arm reaching over the carriageway
+		var face := Basis.looking_at(-out * side, Vector3.UP)
+		mm.set_instance_transform(n, Transform3D(face, p))
+		mm.set_instance_color(n, Color(0.9, 0.9, 0.92) * rng.randf_range(0.85, 1.1))
+		heads.set_instance_transform(n, Transform3D(face, p + face * Vector3(0, 6.9, 1.15)))
+		heads.set_instance_color(n, Color(1.0, 0.86, 0.6))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = Look.std(Color.WHITE, 0.4, 0.55)
+	mmi.visibility_range_end = 420.0
+	add_child(mmi)
+	lamp_mat = StandardMaterial3D.new()
+	lamp_mat.albedo_color = Color(1.0, 0.92, 0.75)
+	lamp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lamp_mat.vertex_color_use_as_albedo = true
+	lamp_mat.emission_enabled = true
+	lamp_mat.emission = Color(1.0, 0.85, 0.6)
+	lamp_mat.emission_energy_multiplier = 0.3
+	var hmi := MultiMeshInstance3D.new()
+	hmi.multimesh = heads
+	hmi.material_override = lamp_mat
+	hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(hmi)
+
+	# Marker boards on the outside of the tightest corners: a black board with three
+	# chevrons, which is what actually tells a driver a corner is coming.
+	var board := SurfaceTool.new()
+	board.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(board, Vector3(0, 1.35, 0), Vector3(2.4, 1.1, 0.12), Color(0.06, 0.06, 0.07))
+	var board_mesh: ArrayMesh = board.commit()
+	var marks := MultiMesh.new()
+	marks.transform_format = MultiMesh.TRANSFORM_3D
+	marks.use_colors = true
+	var chev := SurfaceTool.new()
+	chev.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(chev, Vector3(0, 0, 0), Vector3(0.5, 0.5, 0.16), Color(1.0, 0.75, 0.15))
+	marks.mesh = chev.commit()
+	# Sample the ring and keep the eight places where it turns hardest
+	var bends: Array = []
+	for i in 96:
+		var a: float = i * TAU / 96.0
+		var turn: float = absf(track_r(a + 0.06) - track_r(a - 0.06))
+		bends.append([turn, a])
+	bends.sort_custom(func(x, y): return x[0] > y[0])
+	marks.instance_count = 8
+	var used: Array = []
+	var placed := 0
+	for b in bends:
+		if placed >= 8: break
+		var a: float = b[1]
+		var clash := false
+		for u in used:
+			if absf(angle_difference(u, a)) < 0.4: clash = true
+		if clash: continue
+		used.append(a)
+		var out := Vector3(cos(a), 0, sin(a))
+		var p: Vector3 = Vector3(out.x, 0, out.z) * (track_r(a) + 10.6)
+		p.y = height(p.x, p.z)
+		var face := Basis.looking_at(out, Vector3.UP)
+		marks.set_instance_transform(placed, Transform3D(face, p + face * Vector3(0, 1.3, 0)))
+		marks.set_instance_color(placed, Color.WHITE)
+		var bmi := MeshInstance3D.new()
+		bmi.mesh = board_mesh
+		bmi.material_override = Look.std(Color.WHITE, 0.1, 0.7)
+		bmi.transform = Transform3D(face, p)
+		bmi.visibility_range_end = 300.0
+		add_child(bmi)
+		placed += 1
+	var mmi3 := MultiMeshInstance3D.new()
+	mmi3.multimesh = marks
+	mmi3.material_override = Look.neon()
+	mmi3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi3)
+
+	# A distant skyline, well outside the barrier and mostly inside the fog. It costs
+	# one draw call and it is what stops the horizon being a colour.
+	if with_city:
+		var far := SurfaceTool.new()
+		far.begin(Mesh.PRIMITIVE_TRIANGLES)
+		Look.hull(far, Vector3(0, 0.5, 0), Vector3(1.0, 1.0, 1.0))
+		var sky := MultiMesh.new()
+		sky.transform_format = MultiMesh.TRANSFORM_3D
+		sky.use_colors = true
+		sky.mesh = far.commit()
+		sky.instance_count = 40
+		for n in 40:
+			var a: float = rng.randf() * TAU
+			var rad: float = track_r(a) + rng.randf_range(170.0, 320.0)
+			var p := Vector3(cos(a) * rad, 0, sin(a) * rad)
+			p.y = height(p.x, p.z) - 4.0
+			var w: float = rng.randf_range(18.0, 44.0)
+			var h: float = rng.randf_range(30.0, 120.0)
+			# The hull is built from 0 to 1 in Y, so scaling it and standing it on the
+			# ground is the whole placement: no half-height offset, or it floats.
+			sky.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p).scaled(Vector3(w, h, w * rng.randf_range(0.7, 1.3))))
+			sky.set_instance_color(n, Color(0.4, 0.42, 0.48) * rng.randf_range(0.8, 1.15))
+		var smi := MultiMeshInstance3D.new()
+		smi.multimesh = sky
+		far_mat = Look.facade()
+		far_mat.set_shader_parameter("night", night)
+		smi.material_override = far_mat
+		smi.visibility_range_end = 900.0
+		add_child(smi)

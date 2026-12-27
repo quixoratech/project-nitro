@@ -1,5 +1,7 @@
 extends Control
-# 2D only: if this screen appears, the engine runs on the phone
+# A 2D screen that only exists when it is needed. A clean launch goes straight into
+# the game, because a menu in front of a menu is a loading screen nobody asked for.
+# It appears when the last run did not finish loading: that is the crash recovery.
 
 var status: Label
 
@@ -9,7 +11,14 @@ func _ready() -> void:
 	# main.gd writes a marker at every stage; "menu ok" is the one that means the
 	# last run finished loading. Anything else means it died on the way, so the next
 	# launch starts in safe mode by itself instead of dying the same way again.
-	var crashed := last != "nothing yet" and last != "menu ok"
+	var crashed: bool = last != "nothing yet" and last != "menu ok"
+	if not crashed:
+		# One frame later, not in this one: the engine is still completing the change
+		# into this scene, and a scene change requested in the same frame as the one
+		# that created it is dropped, which leaves the game on a blank screen.
+		await get_tree().process_frame
+		start(false)
+		return
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
@@ -17,15 +26,11 @@ func _ready() -> void:
 	box.add_theme_constant_override("separation", 20)
 	center.add_child(box)
 	text(box, "PROJECT NITRO", 64)
-	status = text(box, "Last step reached: " + last, 30)
-	if crashed:
-		text(box, "The last run stopped while loading. Safe mode is on by default.", 26)
-		button(box, "Continue in Safe mode (recommended)", start.bind(true))
-		button(box, "Try normal mode anyway", start.bind(false))
-	else:
-		text(box, "If it closes, open again and use Safe mode.", 26)
-		button(box, "Start game", start.bind(false))
-		button(box, "Start in Safe mode", start.bind(true))
+	status = text(box, "The last run stopped while loading, at: " + last, 30)
+	text(box, "Safe mode turns off the effects and starts the world small. If the game "
+		+ "then runs, raise the quality from Settings once you are in.", 26)
+	button(box, "Continue in Safe mode (recommended)", start.bind(true))
+	button(box, "Try normal mode anyway", start.bind(false))
 	button(box, "Erase save data (fixes a stuck game)", erase)
 
 func text(box: Node, value: String, size: int) -> Label:

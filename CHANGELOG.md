@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.4
+
+The build that actually starts.
+
+**The "IGNITION" freeze.** The starter ran inside `Car._physics_process` after the
+`freeze` return, and the start line holds the car frozen until the engine catches. So
+the starter never turned, the engine never caught, the countdown never resumed, and
+the game sat on the word IGNITION for ever — which on a phone reads as a crash. The
+ignition runs before the freeze check, two safety nets finish a crank that lasts a
+second or switch the engine on after six, and `tests/ignition.gd` is the regression
+test.
+
+**More bugs found and fixed in the same pass**
+
+- The pond and the fountains were on render layer 2, which the main camera stopped
+  seeing when the road moved to layer 3 to fix the mirror feedback loop. Invisible
+  water, for two releases.
+- On-screen pads scaled the node and the touch shape by the same factor, so the hit
+  areas were a fraction of the visible buttons.
+- `Basis` has no `scaled_local` here, which had taken the whole script graph down in
+  the previous attempt; the barrier segment now stretches with a basis column.
+- The barrier's reflective band was never stretched either, so it was one short block
+  every nineteen metres instead of a stripe.
+- Grass skipped a whole quadrant of every map without a city, and the grass on/off
+  switch was applied before the grass existed.
+- The minimap indexed `targets[leg]` without checking that targets existed.
+- `cam.look_at()` with a rolled car is a degenerate call and was guarded.
+- The boot scene forwarded to the game in the same frame that created it, which the
+  engine drops.
+
+**No splash.** The Godot boot logo is off and the recovery screen only appears after a
+launch that did not finish. A clean start goes straight into the game.
+
+**A HUD made of icons.** Gas, brake, steer, nitro, drift, camera, reset, pause and the
+ignition are PNG buttons drawn by `tools/make_icons.py`, with a big speed readout, a
+gear chip and a styled nitro bar.
+
+**Phones first.** Low renders 3D at 55% and draws 180 m, with the terrain's second
+detail layer, the sky's second cloud layer, headlight beams and grass switched off.
+Dynamic resolution now hands resolution back when there is headroom instead of only
+ever dropping it. The world yields between scatter, city, tunnel, street, grass and
+border instead of building them in one frame.
+
+**More 3D.** Lamp posts down both sides with heads that follow the time of day,
+chevron boards on the eight tightest corners, a fogged distant skyline, brake discs
+and calipers in every wheel, livery stripes on the racing cars, and three more paint
+colours.
+
 ## 1.3
 
 Signing, maps, cameras and a driving model.

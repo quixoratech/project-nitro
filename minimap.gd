@@ -18,5 +18,6 @@ func _draw() -> void:
 	if main.mode == 3:
 		for o in main.extras.orbs:
 			if o.visible: draw_circle(dot(o.position), 3.0, Color.GOLD)
-	if main.racing and main.mode >= 5: draw_circle(dot(main.targets[main.leg]), 6.0, Color.GREEN)
+	if main.racing and main.mode >= 5 and main.targets.size() > 0:
+		draw_circle(dot(main.targets[mini(main.leg, main.targets.size() - 1)]), 6.0, Color.GREEN)
 	for c in main.cars: draw_circle(dot(c.position), 5.0, Color.CYAN if c == main.player else Color.ORANGE_RED)

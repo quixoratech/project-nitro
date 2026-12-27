@@ -86,6 +86,11 @@ func rim(radius: float) -> ArrayMesh:
 	# exactly a radial spoke there).
 	Look.hull(st, Vector3.ZERO, Vector3(radius * 0.36, radius * 1.06, radius * 1.06), dark)
 	Look.hull(st, Vector3(radius * 0.1, 0, 0), Vector3(radius * 0.22, radius * 0.24, radius * 0.24), silver)
+	# Brake disc and caliper. Behind a five-spoke rim this is most of what a wheel
+	# looks like from a chase camera, and it costs two hulls in a mesh that already
+	# exists.
+	Look.hull(st, Vector3(-radius * 0.02, 0, 0), Vector3(radius * 0.14, radius * 0.72, radius * 0.72), Color(0.34, 0.34, 0.36, 0.85))
+	Look.hull(st, Vector3(-radius * 0.04, radius * 0.44, radius * 0.2), Vector3(radius * 0.18, radius * 0.34, radius * 0.26), Color(0.85, 0.2, 0.12, 0.5))
 	for k in 4:
 		var a := k * TAU / 4.0
 		var up: bool = absf(cos(a)) > 0.5
@@ -171,6 +176,14 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	for x in [-1.0, 1.0]:
 		Look.hull(shell, Vector3(x * (hw + 0.14), belt + 0.10, -half * 0.24), Vector3(0.2, 0.11, 0.24), body_col)
 		Look.hull(shell, Vector3(x * (hw + 0.04), belt + 0.08, -half * 0.20), Vector3(0.12, 0.06, 0.1), trim)
+	# Livery: two stripes over the bonnet and the roof, tinted per car. It is the
+	# cheapest way for the sports and rally cars to look like a racing car rather
+	# than a painted one.
+	if kind != 0:
+		var stripe := Color(1.0, 1.0, 1.0, 0.75) if body_col.get_luminance() < 0.5 else Color(0.06, 0.06, 0.07, 0.0)
+		for x in [-1.0, 1.0]:
+			Look.hull(shell, Vector3(x * hw * 0.26, belt + 0.015, -half * 0.52), Vector3(hw * 0.16, 0.04, half * 0.62), stripe)
+			Look.hull(shell, Vector3(x * hw * 0.26, roof + 0.045, half * 0.06), Vector3(hw * 0.16, 0.04, half * 0.5), stripe)
 	if kind != 0:
 		var wing_y: float = belt + 0.20
 		for x in [-1.0, 1.0]:
@@ -345,6 +358,16 @@ func place(a: float, lane: float) -> void:
 	last_v = Vector3.ZERO
 
 func _physics_process(dt: float) -> void:
+	# The ignition runs before the freeze check on purpose. The start line holds the
+	# car with freeze, and this function used to return at the top: the starter motor
+	# never turned, the engine never caught, the countdown never resumed, and the
+	# game sat on "IGNITION" for ever. A frozen body still has an engine.
+	if ai: engine = true
+	if crank > 0.0:
+		crank -= dt
+		if crank <= 0.0:
+			crank = 0.0
+			engine = true
 	if freeze: return
 	var pos := global_position
 	var v := linear_velocity.dot(global_basis.z)
@@ -353,13 +376,6 @@ func _physics_process(dt: float) -> void:
 	var back := false
 	var drift := false
 	var boost := false
-	if ai:
-		engine = true
-	if crank > 0.0:
-		crank -= dt
-		if crank <= 0.0:
-			crank = 0.0
-			engine = true
 	if ai:
 		var a := atan2(pos.z, pos.x) + 0.11
 		var l := to_local(world.track_point(a) + Vector3(cos(a), 0, sin(a)) * lane)
