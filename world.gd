@@ -12,6 +12,7 @@ const GROUND := [Color(0.76,0.6,0.35), Color(0.42,0.43,0.47), Color(0.2,0.45,0.1
 var noise := FastNoiseLite.new()
 var safe := false
 var ground: Material
+var city_mat: ShaderMaterial
 var chunks: Array[MeshInstance3D] = []
 
 func track_r(a: float) -> float: return 180.0 + 30.0 * sin(3.0 * a)
@@ -81,6 +82,7 @@ func _ready() -> void:
 			far.position.y -= 0.4
 			chunks.append(mi)
 	if not safe: scatter()
+	if not safe: city()
 	tunnel()
 	if not safe: grass()
 
@@ -115,11 +117,9 @@ func scatter() -> void:
 	rng.seed = 3
 	var body := StaticBody3D.new()
 	add_child(body)
-	var meshes: Array = [null, null, null, BoxMesh.new()]
-	meshes[3].size = Vector3(3.6, 14, 3.6)
+	var meshes: Array = [null, null, null]
 	for k in 3: meshes[k] = Look.prop(k)
-	var tints := [Color(0.55,0.33,0.2), Color(0.1,0.28,0.22), Color(0.12,0.4,0.1), Color.WHITE]
-	for r in 4:
+	for r in 3:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
@@ -129,15 +129,59 @@ func scatter() -> void:
 			var a := (r + n / 80.0) * TAU / 4.0
 			var rad := track_r(a) + (1.0 if n % 2 else -1.0) * rng.randf_range(14.0, 32.0)
 			var p := Vector3(cos(a) * rad, 0, sin(a) * rad)
-			var h: float = [2.0, 6.0, 6.0, 14.0][r]
-			p.y = height(p.x, p.z) + (h * 0.4 if r == 3 else -0.2)
+			var h: float = [2.0, 6.0, 6.0][r]
+			p.y = height(p.x, p.z) - 0.2
 			if rad < track_r(a) and (side_dist(Vector2(p.x, p.z), ENDS[0]) < 10.0 or side_dist(Vector2(p.x, p.z), ENDS[1]) < 10.0): p.y = -100.0
 			mm.set_instance_transform(n, Transform3D(Basis(), p))
-			mm.set_instance_color(n, Color.WHITE * rng.randf_range(0.8, 1.2) if r < 3 else (Color(0,0.9,1) if n % 4 < 2 else Color(1,0.1,0.7)))
-			solid(body, Transform3D(Basis(), p + Vector3.UP * (0.0 if r == 3 else h * 0.5)), Vector3(1.6, h, 1.6) if r < 3 else Vector3(3.6, h, 3.6))
+			mm.set_instance_color(n, Color.WHITE * rng.randf_range(0.8, 1.2))
+			solid(body, Transform3D(Basis(), p + Vector3.UP * h * 0.5), Vector3(1.6, h, 1.6))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.material_override = Look.tower() if r == 3 else (Look.stone() if r == 0 else Look.std(Color.WHITE))
+		mmi.material_override = Look.stone() if r == 0 else Look.foliage()
+		add_child(mmi)
+
+# The neon quarter used to be 80 identical 3.6 x 14 x 3.6 boxes painted with a
+# pixel-noise shader. It is now a set of seven silhouettes (see Look.building)
+# instanced at street scale, so the skyline has setbacks, cornices and roof plant
+# instead of a row of cubes.
+func city() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var body := StaticBody3D.new()
+	add_child(body)
+	var pal := [Color(0.52, 0.54, 0.6), Color(0.63, 0.59, 0.52), Color(0.44, 0.48, 0.56), Color(0.7, 0.66, 0.6), Color(0.47, 0.5, 0.54)]
+	var per := 9
+	for v in 7:
+		var mesh: ArrayMesh = Look.building(v)
+		var box: AABB = mesh.get_aabb()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh
+		mm.instance_count = per
+		var placed := 0
+		var guard := 0
+		while placed < per and guard < 600:
+			guard += 1
+			# Region 3 is the neon quarter: angles from 3/4 of a turn to a full turn
+			var a: float = TAU * 0.75 + rng.randf() * TAU * 0.25
+			var out: bool = rng.randf() < 0.55
+			var rad: float = track_r(a) + (rng.randf_range(20.0, 105.0) if out else -rng.randf_range(24.0, 130.0))
+			if absf(rad - track_r(a)) < 15.0 or rad < 40.0: continue
+			var p := Vector3(cos(a) * rad, 0.0, sin(a) * rad)
+			p.y = height(p.x, p.z) - 0.6
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p)
+			mm.set_instance_transform(placed, xf)
+			var c: Color = pal[rng.randi() % pal.size()] * Color(1, 1, 1, 1)
+			mm.set_instance_color(placed, c * rng.randf_range(0.85, 1.15))
+			var b := box.size
+			solid(body, Transform3D(xf.basis, p + Vector3.UP * b.y * 0.5), Vector3(b.x, b.y, b.z))
+			placed += 1
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		if city_mat == null: city_mat = Look.facade()
+		mmi.material_override = city_mat
+		mmi.visibility_range_end = 700.0
 		add_child(mmi)
 
 func grass() -> void:
@@ -167,7 +211,7 @@ func grass() -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.name = "grass"
-	var m := Look.std(Color.WHITE)
+	var m := Look.foliage()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mmi.material_override = m
 	mmi.visibility_range_end = 400.0

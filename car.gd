@@ -21,6 +21,10 @@ var slip := 0.0
 var wet := 1.0
 var drain := 0.35
 var wheels: Array[VehicleWheel3D] = []
+var rear_lamp: MeshInstance3D
+# Seconds of hesitation before the AI pulls away, so the grid does not weld itself
+# together on the start line.
+var delay := 0.0
 var dust := CPUParticles3D.new()
 # Tyres and spokes share one material across every car: 16 near-identical materials
 # per car were being created and thrown away for no visual difference.
@@ -31,21 +35,6 @@ static func shared_mat(c: Color, metal := 0.0, rough := 0.9) -> StandardMaterial
 	if not shared_mats.has(key): shared_mats[key] = Look.std(c, metal, rough)
 	return shared_mats[key]
 
-func part(mesh: Mesh, pos: Vector3, c: Color, parent: Node3D = self, glow := false) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.metallic = 0.5
-	m.roughness = 0.3
-	if glow:
-		m.emission_enabled = true
-		m.emission = c
-	mi.mesh = mesh
-	mi.material_override = m
-	mi.position = pos
-	parent.add_child(mi)
-	return mi
-
 func add_mesh(mesh: Mesh, m: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -53,12 +42,51 @@ func add_mesh(mesh: Mesh, m: Material) -> MeshInstance3D:
 	add_child(mi)
 	return mi
 
-func box(s: Vector3) -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = s
-	return b
+# Same cross-section as Look.loft, but appended to a shared SurfaceTool with a
+# colour per station, so the whole shell ends up in one mesh.
+func loft_into(st: SurfaceTool, rows: Array) -> void:
+	var rings := []
+	for r in rows:
+		var w: float = r[1]
+		var lo: float = r[2]
+		var hi: float = r[3]
+		var col: Color = r[4]
+		var ring := []
+		for p in [[-0.82, 0.0], [-1.0, 0.25], [-0.98, 0.7], [-0.8, 0.96], [-0.4, 1.0], [0.4, 1.0], [0.8, 0.96], [0.98, 0.7], [1.0, 0.25], [0.82, 0.0]]:
+			ring.append({"p": Vector3(p[0] * w, lerpf(lo, hi, p[1]), r[0]), "c": col})
+		rings.append(ring)
+	for i in rings.size() - 1:
+		var mid := Vector3(0, (rows[i][2] + rows[i][3]) * 0.5, (rows[i][0] + rows[i + 1][0]) * 0.5)
+		for k in 10:
+			var j := (k + 1) % 10
+			Look.tri(st, rings[i][k].p, rings[i][j].p, rings[i + 1][k].p, mid, rings[i][k].c)
+			Look.tri(st, rings[i][j].p, rings[i + 1][j].p, rings[i + 1][k].p, mid, rings[i][j].c)
+	for e in [0, rings.size() - 1]:
+		var inner := Vector3(0, (rows[e][2] + rows[e][3]) * 0.5, rows[e][0] + (0.3 if e == 0 else -0.3))
+		for k in 10:
+			Look.tri(st, rings[e][k].p, rings[e][(k + 1) % 10].p, Vector3(0, inner.y, rows[e][0]), inner, rings[e][k].c)
+
+# Rim disc with five spokes and a hub, as one mesh
+func rim(radius: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var silver := Color(0.78, 0.8, 0.84, 0.95)
+	var dark := Color(0.05, 0.05, 0.06, 0.2)
+	# The wheel spins about X, so the dish plane is YZ: a backing disc just inside
+	# the tyre, a hub, and four spokes on the cardinals (an axis-aligned box is
+	# exactly a radial spoke there).
+	Look.hull(st, Vector3.ZERO, Vector3(radius * 0.36, radius * 1.06, radius * 1.06), dark)
+	Look.hull(st, Vector3(radius * 0.1, 0, 0), Vector3(radius * 0.22, radius * 0.24, radius * 0.24), silver)
+	for k in 4:
+		var a := k * TAU / 4.0
+		var up: bool = absf(cos(a)) > 0.5
+		var off := Vector3(radius * 0.12, cos(a) * radius * 0.32, sin(a) * radius * 0.32)
+		var size := Vector3(radius * 0.16, radius * 0.62, radius * 0.16) if up else Vector3(radius * 0.16, radius * 0.16, radius * 0.62)
+		Look.hull(st, off, size, silver)
+	return st.commit()
 
 func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
+	var kind := i
 	cfg = CARS[i].duplicate()
 	cfg.accel *= 1.0 + 0.08 * up[0]
 	cfg.top *= 1.0 + 0.04 * up[0]
@@ -76,32 +104,107 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	add_child(col)
 	var half := s.z / 2.0
 	var k: float = s.y / 1.1
-	var paint := Look.paint(tint if tint.a > 0.0 else cfg.color)
-	var glass := Look.std(Color(0.02, 0.03, 0.05), 0.9, 0.05)
-	var chrome := Look.std(Color(0.85, 0.87, 0.9), 1.0, 0.12)
 	var hw: float = s.x / 2.0
-	var tail := -0.88 if s.y > 1.2 else -0.66
-	add_mesh(Look.loft([[-half, hw * 0.86, 0.34, 0.4 + 0.38 * k], [-half * 0.86, hw, 0.24, 0.4 + 0.52 * k], [half * 0.34, hw, 0.22, 0.4 + 0.5 * k], [half * 0.76, hw * 0.95, 0.24, 0.4 + 0.34 * k], [half, hw * 0.8, 0.32, 0.4 + 0.18 * k]]), paint)
-	var deck := 0.36 + 0.5 * k
-	var top := deck + 0.46 * k + 0.05
-	add_mesh(Look.loft([[half * tail, hw * 0.86, deck, deck + 0.05], [half * (tail + 0.16), hw * 0.76, deck, top], [half * 0.08, hw * 0.75, deck, top], [half * 0.46, hw * 0.82, deck - 0.04, deck + 0.04]]), glass)
-	add_mesh(Look.loft([[half * (tail + 0.15), hw * 0.7, top - 0.05, top + 0.05], [half * 0.09, hw * 0.69, top - 0.05, top + 0.05]]), paint)
+	var body_col: Color = tint if tint.a > 0.0 else cfg.color
+	# The whole shell is built into two SurfaceTools instead of forty MeshInstance3D
+	# nodes: one for painted metal, glass and trim (vertex colour + alpha = finish),
+	# one for the lamps. Fewer nodes means fewer draw calls, which is what a phone
+	# at 18 FPS needs, and the shell can have real shape for free.
+	var shell := SurfaceTool.new()
+	shell.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lamps_f := SurfaceTool.new()
+	lamps_f.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lamps_r := SurfaceTool.new()
+	lamps_r.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var belly := 0.26
+	var belt: float = 0.40 + 0.5 * k
+	var roof: float = belt + (0.56 if s.y < 1.2 else 0.66) * k
+	var boot: float = 0.30 if s.y < 1.2 else 0.22
+	var glass_col := Color(0.03, 0.045, 0.07, 0.9)
+	var chrome := Color(0.86, 0.88, 0.92, 1.0)
+	var trim := Color(0.06, 0.06, 0.07, 0.0)
+	# Lower body: nine stations from nose to tail, so there is a bumper, a hood, a
+	# shoulder and a boot. A single extruded slab is what made it look like a wedge.
+	loft_into(shell, [
+		[-half, hw * 0.78, belly + 0.16, belt - 0.03, body_col],
+		[-half * 0.95, hw * 0.93, belly + 0.06, belt - 0.07, body_col],
+		[-half * 0.74, hw * 0.99, belly, belt - 0.03, body_col],
+		[-half * 0.34, hw, belly - 0.01, belt, body_col],
+		[0.0, hw, belly, belt, body_col],
+		[half * 0.36, hw * 0.995, belly, belt - 0.01, body_col],
+		[half * 0.72, hw * 0.97, belly + 0.03, belt - 0.06, body_col],
+		[half * 0.92, hw * 0.9, belly + 0.08, belt - 0.13, body_col],
+		[half, hw * 0.76, belly + 0.14, belt - 0.19, body_col],
+	])
+	# Greenhouse: inset from the body, dark glass, A and C pillars in paint
+	loft_into(shell, [
+		[half * 0.88, hw * 0.72, belt - 0.04, roof - 0.10, glass_col],
+		[half * boot, hw * 0.70, belt - 0.02, roof, glass_col],
+		[-half * 0.06, hw * 0.70, belt - 0.02, roof, glass_col],
+		[-half * 0.32, hw * 0.72, belt - 0.04, roof - 0.12, glass_col],
+	])
+	loft_into(shell, [
+		[half * 0.86, hw * 0.74, belt - 0.08, roof - 0.06, body_col],
+		[half * boot - 0.02, hw * 0.72, belt - 0.06, roof + 0.02, body_col],
+	])
+	loft_into(shell, [
+		[half * boot, hw * 0.72, belt - 0.04, roof + 0.05, body_col],
+		[-half * 0.06, hw * 0.72, belt - 0.04, roof + 0.05, body_col],
+	])
+	loft_into(shell, [
+		[-half * 0.04, hw * 0.72, belt - 0.06, roof + 0.04, body_col],
+		[-half * 0.32, hw * 0.74, belt - 0.08, roof - 0.10, body_col],
+	])
+	# Wheel arches, mirrors and a wing give the silhouette something to read
+	for p2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		Look.hull(shell, Vector3(p2.x * (hw + 0.04), 0.44, p2.y * half * 0.66), Vector3(0.14, 0.46, 1.15), body_col)
+	for x in [-1.0, 1.0]:
+		Look.hull(shell, Vector3(x * (hw + 0.14), belt + 0.10, -half * 0.24), Vector3(0.2, 0.11, 0.24), body_col)
+		Look.hull(shell, Vector3(x * (hw + 0.04), belt + 0.08, -half * 0.20), Vector3(0.12, 0.06, 0.1), trim)
+	if kind != 0:
+		var wing_y: float = belt + 0.20
+		for x in [-1.0, 1.0]:
+			Look.hull(shell, Vector3(x * hw * 0.62, wing_y - 0.06, half * 0.86), Vector3(0.1, 0.22, 0.12), trim)
+		Look.hull(shell, Vector3(0, wing_y + 0.09, half * 0.88), Vector3(hw * 1.5, 0.07, 0.42), body_col)
+	else:
+		for x in [-1.0, 1.0]: # roof rails, so the SUV reads as one
+			Look.hull(shell, Vector3(x * hw * 0.62, roof + 0.09, half * 0.1), Vector3(0.09, 0.07, s.z * 0.42), chrome)
+	# Bumpers, grille, skid plate, plate lamps, exhaust
 	for z in [-half - 0.02, half + 0.02]:
-		part(box(Vector3(s.x * 0.86, 0.16, 0.14)), Vector3(0, 0.36, z), Color.WHITE).material_override = chrome
-	for x in [-hw * 0.62, hw * 0.62]:
-		part(box(Vector3(0.34, 0.12, 0.08)), Vector3(x, 0.4 + 0.12 * k, half + 0.03), Color(1, 0.95, 0.75), self, true)
-		part(box(Vector3(0.36, 0.11, 0.08)), Vector3(x, 0.4 + 0.3 * k, -half - 0.03), Color(1, 0.03, 0.01), self, true)
-		part(box(Vector3(0.2, 0.1, 0.22)), Vector3(x * 1.72, deck + 0.05, half * 0.36), Color.WHITE).material_override = paint
-	part(box(Vector3(0.14, 0.1, 0.25)), Vector3(-hw * 0.5, 0.3, -half - 0.05), Color.WHITE).material_override = Look.rust()
-	var blot := PlaneMesh.new()
-	blot.size = Vector2(s.x * 1.7, s.z * 1.35)
-	add_mesh(blot, Look.soft(Color(0, 0, 0, 0.85))).position.y = -0.12
-	for p in [Vector2(1,1), Vector2(-1,1), Vector2(1,-1), Vector2(-1,-1)]:
+		Look.hull(shell, Vector3(0, 0.36, z * 1.001), Vector3(s.x * 0.86, 0.16, 0.14), chrome)
+	Look.hull(shell, Vector3(0, belt - 0.26, -half - 0.04), Vector3(s.x * 0.52, 0.20, 0.10), trim)
+	Look.hull(shell, Vector3(0, 0.28, -half + 0.10), Vector3(s.x * 0.66, 0.09, 0.34), chrome)
+	Look.hull(shell, Vector3(0, belt - 0.30, half + 0.03), Vector3(0.42, 0.14, 0.05), Color(0.9, 0.9, 0.86, 0.0))
+	var pipe := CylinderMesh.new()
+	pipe.top_radius = 0.055
+	pipe.bottom_radius = 0.055
+	pipe.height = 0.22
+	var exhaust := add_mesh(pipe, Look.car_body())
+	exhaust.position = Vector3(-hw * 0.45, 0.30, -half - 0.06)
+	exhaust.rotation_degrees = Vector3(90, 0, 0)
+	for x in [-1.0, 1.0]:
+		Look.hull(lamps_f, Vector3(x * hw * 0.62, belt - 0.16, -half * 0.985), Vector3(0.34, 0.13, 0.06), Color(1.0, 0.95, 0.78))
+		Look.hull(lamps_r, Vector3(x * hw * 0.62, belt - 0.14, half * 0.985), Vector3(0.36, 0.12, 0.06), Color(1.0, 0.05, 0.02))
+	var shell_mi := add_mesh(shell.commit(), Look.car_body())
+	shell_mi.name = "shell"
+	for pair in [[lamps_f, "lamps_f"], [lamps_r, "lamps_r"]]:
+		var mi := add_mesh(pair[0].commit(), Look.car_lamp())
+		mi.name = pair[1]
+		if pair[1] == "lamps_r": rear_lamp = mi
+	# Wheels: one tyre, one rim mesh, both shared across all four
+	var tyre := TorusMesh.new()
+	var rim_r: float = 0.42
+	tyre.inner_radius = rim_r * 0.62
+	tyre.outer_radius = rim_r
+	tyre.rings = 18
+	tyre.ring_segments = 10
+	var rim_mesh := rim(rim_r)
+	for p2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 		var wh := VehicleWheel3D.new()
-		wh.position = Vector3(p.x * s.x * 0.52, 0.2, p.y * s.z * 0.33)
-		wh.use_as_steering = p.y > 0
+		wh.position = Vector3(p2.x * s.x * 0.52, 0.2, p2.y * s.z * 0.33)
+		wh.use_as_steering = p2.y > 0
 		wh.use_as_traction = true
-		wh.wheel_radius = 0.42
+		wh.wheel_radius = rim_r
 		wh.wheel_rest_length = cfg.travel
 		wh.suspension_travel = cfg.travel
 		wh.suspension_stiffness = cfg.stiff
@@ -109,19 +212,20 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 		wh.damping_compression = 0.6
 		wh.damping_relaxation = 0.8
 		wh.wheel_roll_influence = 0.15
-		var tyre := TorusMesh.new()
-		tyre.inner_radius = 0.23
-		tyre.outer_radius = 0.43
-		tyre.rings = 16
-		tyre.ring_segments = 8
-		part(tyre, Vector3.ZERO, Color.WHITE, wh).material_override = shared_mat(Color(0.012, 0.012, 0.014), 0.0, 0.85)
-		wh.get_child(0).rotation.z = PI / 2
-		for spin in 3:
-			var spoke := part(box(Vector3(0.22, 0.52, 0.09)), Vector3.ZERO, Color.WHITE, wh)
-			spoke.rotation.x = spin * PI / 3.0
-			spoke.material_override = shared_mat(Color(0.8, 0.82, 0.85), 1.0, 0.18)
+		var t := MeshInstance3D.new()
+		t.mesh = tyre
+		t.material_override = shared_mat(Color(0.014, 0.014, 0.016), 0.0, 0.9)
+		t.rotation.z = PI / 2
+		wh.add_child(t)
+		var r := MeshInstance3D.new()
+		r.mesh = rim_mesh
+		r.material_override = Look.car_body()
+		wh.add_child(r)
 		add_child(wh)
 		wheels.append(wh)
+	var blot := PlaneMesh.new()
+	blot.size = Vector2(s.x * 1.7, s.z * 1.35)
+	add_mesh(blot, Look.soft(Color(0, 0, 0, 0.85))).position.y = -0.12
 	var puff := QuadMesh.new()
 	puff.size = Vector2(1.3, 1.3)
 	var smoke := Look.soft(Color(0.6, 0.55, 0.5, 0.45))
@@ -171,6 +275,8 @@ func _physics_process(dt: float) -> void:
 				if rel.z > 0.0 and rel.z < 14.0 and absf(rel.x) < 2.8:
 					turn = clampf(turn - (0.45 if rel.x >= 0.0 else -0.45), -1.0, 1.0)
 		gas = skill if absf(turn) < 0.6 or v < 16.0 else 0.0
+		# Roll off the line instead of all four cars shoving the leader at once
+		gas *= clampf(1.0 - delay / 1.5, 0.0, 1.0)
 		boost = bold and absf(turn) < 0.12 and nitro > 0.4
 	else:
 		gas = Input.get_action_strength("gas")
@@ -178,6 +284,11 @@ func _physics_process(dt: float) -> void:
 		turn = Input.get_axis("right", "left") * sens
 		drift = Input.is_action_pressed("drift")
 		boost = Input.is_action_pressed("nitro") and nitro > 0.02
+	delay = maxf(0.0, delay - dt)
+	if rear_lamp != null:
+		# Brake lamps come on when slowing, and this is what a following car sees
+		var lit: bool = back or gas < 0.05 or (impact > 1.0)
+		rear_lamp.material_override.set_shader_parameter("energy", 2.4 if lit else 0.7)
 	var road: bool = world.road_dist(pos) < world.ROAD
 	var grip: float = cfg.grip * (1.0 if road else cfg.off * world.region_grip(pos))
 	grip *= wet
@@ -205,7 +316,11 @@ func _physics_process(dt: float) -> void:
 	if health < 40.0:
 		engine_force *= 0.75
 		dust.emitting = true
-	stuck = stuck + dt if global_basis.y.y < 0.3 or (ai and absf(v) < 1.0) else 0.0
+	# Wedged on a slope with the throttle held is the case the old check missed: the
+	# car stays upright, so it never counted as stuck and never recovered.
+	var throttle := gas > 0.5
+	var pinned: bool = absf(v) < 1.2 and throttle
+	stuck = stuck + dt if global_basis.y.y < 0.3 or (ai and absf(v) < 1.0) or pinned else 0.0
 	if stuck > 3.0 or pos.y < -30.0 or (not ai and Input.is_action_just_pressed("reset")):
 		# Reset away from the ring road stands the car up where it is
 		if not ai and pos.y > -30.0 and world.road_dist(pos) > 15.0:

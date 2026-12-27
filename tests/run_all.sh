@@ -45,6 +45,17 @@ for test in "$ROOT"/tests/*.gd; do
 		echo "::error title=tests/$name failed (exit $status)::$reason"
 	else
 		passed=$((passed + 1))
+		# Godot prints script errors and carries on, so a clean exit code can still
+		# hide a broken call. Say so as a warning: it does not fail the run, but it
+		# is visible in the checks API.
+		# Godot reports leaked RIDs and "resources still in use" on every exit from a
+		# test that quits with nodes alive. That is the harness, not the game, so it
+		# is filtered: otherwise it buries the errors that matter.
+		real="$(grep -E 'ERROR:' "$OUT" | grep -vE 'resources still in use at exit|RID allocations of type|leaked at exit')"
+		if [ -n "$real" ]; then
+			reason="$(echo "$real" | head -3 | tr '\n' ' ' | cut -c1-600)"
+			echo "::warning title=tests/$name logged errors while passing::$reason"
+		fi
 	fi
 done
 

@@ -23,7 +23,7 @@ func _physics_process(_d: float) -> bool:
 		return true
 	if step == 10:
 		m.mode = run % 7
-		m.data.quality = run % 3
+		m.data.quality = run % 4
 		m.data.weather = run % 3
 		m.data.tod = run % 3
 		m.data.level = run % 3

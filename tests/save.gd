@@ -41,7 +41,9 @@ func _physics_process(_d: float) -> bool:
 
 func run() -> void:
 	# 1. A fresh profile is usable immediately
-	c.between("default quality", float(m.data.quality), -1.0, 2.0)
+	c.between("default quality", float(m.data.quality), -1.0, 3.0)
+	c.between("default aa", float(m.data.aa), -1.0, 3.0)
+	c.ok("fps counter on by default", m.data.fps_show)
 	c.ok("free car owned", 0 in m.data.owned)
 	c.eq("default stats keys", m.data.stats.size(), 4)
 
@@ -67,7 +69,8 @@ func run() -> void:
 	write(SAVE, '{"car": 99, "quality": 42, "weather": -3, "tod": 9, "level": 77, "owned": "junk", "up": [[9]], "paint": [7, 7], "orbs": [0, 0, 5, 400], "found": [1, "sky bridge"], "stats": {"km": "abc", "races": -4}, "credits": -5, "sens": 99}')
 	m.load_save()
 	c.between("bad car clamped", float(m.data.car), 0.0, 2.0)
-	c.between("bad quality clamped", float(m.data.quality), 0.0, 2.0)
+	c.between("bad quality clamped", float(m.data.quality), 0.0, 3.0)
+	c.between("bad aa clamped", float(m.data.aa), -1.0, 3.0)
 	c.between("bad weather clamped", float(m.data.weather), 0.0, 2.0)
 	c.between("bad time of day clamped", float(m.data.tod), 0.0, 2.0)
 	c.between("bad rivals clamped", float(m.data.level), 0.0, 2.0)
