@@ -1,0 +1,73 @@
+name: render check
+
+# The headless runner uses a dummy renderer: it never compiles a shader, so a broken
+# shader passes every test here and shows up as a magenta screen on the phone. This
+# job runs the real project on a software OpenGL stack under Xvfb, drives a night
+# race in the rain, and fails on any shader or resource error in the output. The
+# frames it draws are uploaded, so the look can be reviewed without a device.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: "4.4.1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install a software OpenGL stack
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            xvfb libgl1-mesa-dri libglx-mesa0 libglu1-mesa mesa-utils >/dev/null
+          xvfb-run -a glxinfo -B 2>/dev/null | head -5 || true
+
+      - name: Fetch the editor
+        run: |
+          set -e
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl -fsSL -o godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+          chmod +x godot
+          ./godot --version
+
+      - name: Import the project
+        run: ./godot --headless --path . --import || true
+
+      - name: Render a night race in the rain
+        run: |
+          set -o pipefail
+          # llvmpipe is slow, so give it a real framebuffer and let it take its time
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" \
+            ./godot --path . --rendering-driver opengl3 --resolution 1280x720 \
+            --script res://tests/render.gd 2>&1 | tee render.log
+          echo "--- shader and resource errors ---"
+          if grep -qE 'SHADER ERROR|Shader compilation failed|CanvasItem\s+shader|Invalid shader|SCRIPT ERROR|Failed to load' render.log; then
+            echo "::error title=render errors::$(grep -E 'SHADER ERROR|Shader compilation failed|Invalid shader|SCRIPT ERROR|Failed to load|ERROR:' render.log | head -4 | tr '\n' ' ' | cut -c1-600)"
+            # The "at: GDScript::reload (res://file.gd:123)" line states the cause
+            echo "::error title=render tail::$(tail -25 render.log | tr '\n' '~' | cut -c1-1400)"
+            exit 1
+          fi
+          if grep -E 'ERROR:' render.log | grep -vqE 'resources still in use at exit|RID allocations of type|leaked at exit'; then
+            echo "::warning title=render logged errors::$(grep -E 'ERROR:' render.log | grep -vE 'resources still in use|RID allocations|leaked at exit' | head -3 | tr '\n' ' ' | cut -c1-700)"
+          fi
+          find "$HOME/.local/share/godot" -name '*.png' | head -10
+          du -sh "$HOME/.local/share/godot/app_userdata"/* 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: |
+            /home/runner/.local/share/godot/app_userdata/**/shots/*.png
+            render.log
+          if-no-files-found: warn

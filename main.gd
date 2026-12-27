@@ -32,6 +32,15 @@ var world
 var player
 var cars: Array = []
 var cam := Camera3D.new()
+# Post effects: the blur sits on a canvas layer below the HUD so the speed smear
+# never touches the buttons, and the road mirror is a second camera at a quarter
+# resolution that only runs when the road is actually wet.
+var blur_layer := CanvasLayer.new()
+var blur_rect := ColorRect.new()
+var blur_amount := 0.0
+var road_mirror := SubViewport.new()
+var road_eye := Camera3D.new()
+var wet_tick := 0
 var sun := DirectionalLight3D.new()
 var env := Environment.new()
 var ui := CanvasLayer.new()
@@ -124,6 +133,18 @@ func _ready() -> void:
 	marker.mesh = ring
 	marker.material_override = m
 	add_child(marker)
+	blur_layer.layer = 0
+	blur_rect.material = Look.motion_blur()
+	blur_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	blur_rect.visible = false
+	blur_layer.add_child(blur_rect)
+	add_child(blur_layer)
+	road_mirror.size = Vector2i(256, 144)
+	road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	road_mirror.transparent_bg = false
+	road_eye.cull_mask = cam.cull_mask
+	road_mirror.add_child(road_eye)
+	add_child(road_mirror)
 	add_child(ui)
 	add_child(extras)
 	var scenery := Scenery.new()
@@ -335,6 +356,13 @@ func apply_quality() -> void:
 	env.tonemap_white = 1.0
 	env.fog_height_density = 0.0 if safe else 0.025
 	env.fog_sky_affect = 0.25
+	# Headlight beams only when the air is dark or thick enough to show them, and
+	# longer and brighter on the presets that can afford the fill rate.
+	if is_instance_valid(player):
+		var dark: bool = t == 2 or data.weather != 0
+		player.show_beams(dark and not safe, [0.1, 0.14, 0.18, 0.22][q], [10.0, 13.0, 16.0, 20.0][q])
+	blur_rect.visible = q >= 1 and not safe
+	road_mirror.size = [Vector2i(160, 90), Vector2i(224, 126), Vector2i(288, 162), Vector2i(384, 216)][q]
 	sound.volumes(data.sfx, data.music)
 	sound.loop("rain", data.weather == 1)
 	sound.loop("music", true)
@@ -430,6 +458,8 @@ func clear_ui() -> void:
 func teardown() -> void:
 	racing = false
 	boosting = false
+	blur_amount = 0.0
+	road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	for c in cars:
 		if is_instance_valid(c):
 			c.set_physics_process(false)
@@ -677,6 +707,7 @@ func start() -> void:
 		c.freeze = true
 		cars.append(c)
 	player = cars[0]
+	apply_quality()
 	rec = []
 	ghost_path = []
 	if mode == 1 and FileAccess.file_exists(GHOST):
@@ -834,6 +865,44 @@ func _notification(what: int) -> void:
 		if racing: show_menu("Paused. ")
 		else: get_tree().quit()
 
+# Wetness comes from the weather, the reflection from a mirrored camera. The mirror
+# is a quarter-resolution render of the scene, refreshed every frame on the top
+# preset and every other frame below it: it is the single most expensive thing in
+# the wet look, so it is the first thing to give up.
+func update_wet() -> void:
+	if not is_instance_valid(player) or not racing:
+		extras.wet(false, null, 0.0, 0.0)
+		road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
+	var want: float = 1.0 if data.weather == 1 else (0.5 if data.weather == 2 else 0.15)
+	var q: int = clampi(int(data.quality), 0, 3)
+	var mirrored: bool = q >= 2 and want > 0.25
+	extras.wet(want > 0.2, road_mirror.get_texture(), want, [0.0, 0.3, 0.5, 0.7][q])
+	if not mirrored:
+		road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
+	# Mirror the camera through the road plane under the car
+	var h: float = world.height(player.global_position.x, player.global_position.z) + 0.05
+	var b := cam.global_basis
+	var flip := Vector3(1, -1, 1)
+	road_eye.global_transform = Transform3D(Basis(b.x * flip, -(b.y * flip), b.z * flip), Vector3(cam.global_position.x, 2.0 * h - cam.global_position.y, cam.global_position.z))
+	road_eye.fov = cam.fov
+	road_eye.far = 110.0
+	wet_tick += 1
+	if wet_tick % (1 if q >= 3 else 2) == 0:
+		road_mirror.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+# Radial blur that grows with speed and nitro. Nothing at walking pace, so the
+# road stays readable when precision matters.
+func update_blur() -> void:
+	if blur_rect == null: return
+	# Below a couple of percent the pass cannot be seen, so do not pay for it
+	blur_rect.visible = not safe and int(data.quality) >= 1 and blur_amount > 0.02
+	if not blur_rect.visible: return
+	blur_rect.size = get_viewport().get_visible_rect().size
+	var m: ShaderMaterial = blur_rect.material
+	m.set_shader_parameter("strength", blur_amount)
+
 func feel(dt: float) -> void:
 	for c in cars:
 		c.wet = 0.8 if data.weather == 1 else 1.0
@@ -852,6 +921,12 @@ func feel(dt: float) -> void:
 		shake = minf(player.impact * 0.08, 0.7)
 		if not safe: extras.burst(player.position + Vector3.UP * 0.5)
 		sound.shot("hit")
+	# Motion blur target: nothing below 50 km/h, full at top speed, plus a push
+	# while nitro is lit. Smoothed here so the smear eases instead of stepping.
+	var speed_ms: float = player.linear_velocity.length()
+	var target: float = clampf((speed_ms - 14.0) / maxf(1.0, player.cfg.top - 14.0), 0.0, 1.0)
+	if Input.is_action_pressed("nitro") and player.nitro > 0.02: target = minf(1.0, target + 0.3)
+	blur_amount = lerpf(blur_amount, target * 0.85, clampf(dt * 5.0, 0.0, 1.0))
 	var drifting: bool = player.slip > 3.0 and player.linear_velocity.length() > 8.0
 	sound.loop("tyre", drifting)
 	if mode == 2 and drifting and time > 0.0 and time < 90.0 and world.road_dist(player.position) < world.ROAD: score += player.slip * dt * 10.0
@@ -892,7 +967,11 @@ func finish(place: int, success := false) -> void:
 	show_menu("%s, +%d. " % [result, reward])
 
 func _process(dt: float) -> void:
-	if not is_instance_valid(player): return
+	if not is_instance_valid(player):
+		# No race: make sure a smear from the last one is not left on screen
+		blur_amount = 0.0
+		update_blur()
+		return
 	var back: Vector3 = -player.global_basis.z
 	back.y = 0
 	var d := 11.0 if data.far_cam else 7.5
@@ -903,3 +982,5 @@ func _process(dt: float) -> void:
 	if not safe: decor.reflect(cam, int(data.quality) >= 2 and racing)
 	extras.rain.position = cam.position + Vector3.UP * 9.0
 	cam.fov = 70.0 + minf(player.linear_velocity.length() * 0.3, 16.0)
+	update_wet()
+	update_blur()

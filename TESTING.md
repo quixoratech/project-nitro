@@ -43,6 +43,20 @@ errors and carries on; the runner therefore treats a non-zero exit *or* a `SCRIP
 `Parse Error` line as a failure, and the exit code of `report()` decides the rest. Treat
 any other `ERROR:` line in the output as a failure too.
 
+## The render check
+
+The headless runner uses a dummy renderer: it compiles no shaders and draws nothing,
+so a broken shader passes every test above and shows up as a magenta screen on a
+phone. `.github/workflows/render.yml` is the answer to that. It runs the real project
+on llvmpipe under Xvfb, drives a night race in the rain at the top preset, fails on
+any `SHADER ERROR` or shader compile failure, and uploads the frames it drew as the
+`screenshots` artifact. Run it locally with:
+
+```sh
+xvfb-run -a -s "-screen 0 1280x720x24" \
+  ./godot --path . --rendering-driver opengl3 --script res://tests/render.gd
+```
+
 ## Your save data
 
 Tests run in the same `user://` folder as the real game, so `tests/_userdata.gd` copies
@@ -68,6 +82,7 @@ Screenshots go to `user://shots/`.
 | `boot.gd` | the boot screen reaches the main scene, with and without safe mode |
 | `settings.gd` | every graphics option through its arrows: quality presets, AA, FPS switch, weather, time of day |
 | `city.gd` | the neon quarter: seven silhouettes instanced, detailed, on the ground and clear of the racing line |
+| `render.gd` | a night race in the rain at the top preset, so every shader compiles and draws; saves screenshots when a GPU exists |
 
 ## Still not covered by an automated test
 

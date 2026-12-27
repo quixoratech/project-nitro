@@ -1,10 +1,14 @@
 extends Node3D
+const Look := preload("res://look.gd")
 const WATER_A := 3.9
 var world
 var rain := CPUParticles3D.new()
 var sparks := CPUParticles3D.new()
 var splash := CPUParticles3D.new()
 var road := StandardMaterial3D.new()
+var road_wet: ShaderMaterial
+var road_mesh: MeshInstance3D
+var mirror_tex: Texture2D
 var orbs: Array[MeshInstance3D] = []
 
 func flat(c: Color) -> StandardMaterial3D:
@@ -22,7 +26,7 @@ func mesh(shape: Mesh, m: Material, pos := Vector3.ZERO) -> MeshInstance3D:
 	add_child(mi)
 	return mi
 
-func ribbon(from: float, to: float, m: Material, lift: float, dashed: bool) -> void:
+func ribbon(from: float, to: float, m: Material, lift: float, dashed: bool) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for n in 360:
@@ -39,7 +43,7 @@ func ribbon(from: float, to: float, m: Material, lift: float, dashed: bool) -> v
 			st.add_vertex(q[i])
 	st.generate_normals()
 	st.generate_tangents()
-	mesh(st.commit(), m)
+	return mesh(st.commit(), m)
 
 func particles(p: CPUParticles3D, size: Vector3, c: Color, amount: int, speed: float, gravity: float, once: bool) -> void:
 	var b := BoxMesh.new()
@@ -68,12 +72,12 @@ func setup(w, safe := false) -> void:
 	noise.height = 256
 	noise.noise = FastNoiseLite.new()
 	road.albedo_color = Color(0.24, 0.24, 0.26)
-	road.albedo_texture = preload("res://look.gd").noise(0.25)
+	road.albedo_texture = Look.noise(0.25)
 	road.metallic_specular = 0.25
 	if not safe: road.normal_texture = noise
 	road.normal_scale = 0.2
 	road.cull_mode = BaseMaterial3D.CULL_DISABLED
-	ribbon(-7.6, 7.6, road, 0.06, false)
+	road_mesh = ribbon(-7.6, 7.6, road, 0.06, false)
 	var white := flat(Color(0.9, 0.9, 0.85))
 	white.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ribbon(-7.3, -7.0, white, 0.09, false)
@@ -96,6 +100,18 @@ func setup(w, safe := false) -> void:
 		var x := cos(a) * r
 		var z := sin(a) * r
 		orbs.append(mesh(ball, gold, Vector3(x, world.height(x, z) + 1.3, z)))
+
+# Swap the road material for the wet one. Kept separate from `road` because the
+# dry StandardMaterial3D is what apply_quality pokes at for roughness and normals,
+# and a ShaderMaterial has neither of those properties.
+func wet(on: bool, mirror: Texture2D, wetness: float, strength: float) -> void:
+	if road_mesh == null: return
+	if on and road_wet == null: road_wet = Look.wet_road()
+	road_mesh.material_override = road_wet if on else road
+	if not on or road_wet == null: return
+	road_wet.set_shader_parameter("mirror", mirror)
+	road_wet.set_shader_parameter("wetness", wetness)
+	road_wet.set_shader_parameter("mirror_strength", strength)
 
 func burst(at: Vector3) -> void:
 	sparks.position = at

@@ -6,6 +6,20 @@ here: the phases are kept as they were written so earlier reports still line up.
 ## Unreleased
 
 ### Added
+- Clear-coat style paint: a metallic base plus a Fresnel lacquer lobe, with a flake
+  sparkle faded by screen-space derivatives so it cannot alias. True `CLEARCOAT` is a
+  Forward+ built-in, so this is the Compatibility equivalent.
+- Wet asphalt: puddle mask, gloss and a normal map inside the puddles, and a planar
+  reflection from a quarter-resolution mirrored camera on High and Ultra, refreshed
+  every other frame.
+- Neon signage on two thirds of the city blocks, in one instanced MultiMesh, which is
+  what the bloom pass has to work with.
+- Headlight beams: two additive cones per car, fading along their length and by how
+  edge-on they are, switched on when it is dark or the weather is thick.
+- Speed-based radial motion blur on a canvas layer under the HUD, driven by speed with
+  a push from nitro, skipped below 50 km/h and under 2% strength.
+- `render check` workflow: runs the real project on a software GPU under Xvfb, drives
+  a night race in the rain, fails on shader errors and uploads screenshots.
 - Settings screen with sections and arrow rows, the way a racing game lays it out:
   quality preset, anti-aliasing, FPS counter, camera, weather, time of day, rivals,
   steering and volume sliders. Options save and rebuild in place.
@@ -39,6 +53,9 @@ here: the phases are kept as they were written so earlier reports still line up.
   annotation instead of leaving them buried in the log.
 
 ### Fixed
+- The APK installed nowhere: it carried a v3-only signature, which Android 8 and older
+  cannot read, so the phone answered `INSTALL_PARSE_FAILED_NO_CERTIFICATES`. The build
+  now signs with v1, v2 and v3 and fails if the schemes are missing.
 - A car wedged on a slope with the throttle held never counted as stuck, so it sat at
   0 km/h with no way back to the road.
 - `tests/drive.gd` did not compile (`Cannot infer the type of "health"`): the health

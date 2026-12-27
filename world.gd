@@ -151,6 +151,7 @@ func city() -> void:
 	add_child(body)
 	var pal := [Color(0.52, 0.54, 0.6), Color(0.63, 0.59, 0.52), Color(0.44, 0.48, 0.56), Color(0.7, 0.66, 0.6), Color(0.47, 0.5, 0.54)]
 	var per := 9
+	var tops: Array[Transform3D] = []
 	for v in 7:
 		var mesh: ArrayMesh = Look.building(v)
 		var box: AABB = mesh.get_aabb()
@@ -176,6 +177,8 @@ func city() -> void:
 			mm.set_instance_color(placed, c * rng.randf_range(0.85, 1.15))
 			var b := box.size
 			solid(body, Transform3D(xf.basis, p + Vector3.UP * b.y * 0.5), Vector3(b.x, b.y, b.z))
+			if rng.randf() < 0.7:
+				tops.append(Transform3D(xf.basis, p + Vector3.UP * b.y))
 			placed += 1
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
@@ -183,6 +186,39 @@ func city() -> void:
 		mmi.material_override = city_mat
 		mmi.visibility_range_end = 700.0
 		add_child(mmi)
+	neon_signs(tops)
+
+
+# Emissive signage hanging off the blocks. It costs one draw call, it is the only
+# thing that puts saturated colour into the neon quarter, and it gives the bloom
+# pass something real to bloom: without it "neon city" is lit windows on concrete.
+func neon_signs(tops: Array[Transform3D]) -> void:
+	if tops.is_empty(): return
+	var palette := [Color(0.1, 0.9, 1.0), Color(1.0, 0.15, 0.8), Color(1.0, 0.75, 0.15), Color(0.35, 1.0, 0.45)]
+	var n: int = tops.size() * 2
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(st, Vector3(0, 0.6, 0), Vector3(7.0, 1.2, 0.35))
+	Look.hull(st, Vector3(0, -2.4, 0), Vector3(0.5, 5.0, 0.5))
+	mm.mesh = st.commit()
+	mm.instance_count = n
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	for i in n:
+		var t: Transform3D = tops[i % tops.size()]
+		var yaw: float = rng.randf() * TAU
+		var off := Vector3(cos(yaw), 0, sin(yaw)) * (6.0 + rng.randf() * 3.0)
+		mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, yaw), t.origin + off))
+		mm.set_instance_color(i, palette[(i + int(rng.randf() * 4.0)) % palette.size()])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = Look.neon()
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 700.0
+	add_child(mmi)
 
 func grass() -> void:
 	var st := SurfaceTool.new()

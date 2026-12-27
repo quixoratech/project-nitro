@@ -22,6 +22,8 @@ var wet := 1.0
 var drain := 0.35
 var wheels: Array[VehicleWheel3D] = []
 var rear_lamp: MeshInstance3D
+var beams: Array[MeshInstance3D] = []
+var half_len := 1.8
 # Seconds of hesitation before the AI pulls away, so the grid does not weld itself
 # together on the start line.
 var delay := 0.0
@@ -103,6 +105,7 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	col.position.y = 0.4
 	add_child(col)
 	var half := s.z / 2.0
+	half_len = half
 	var k: float = s.y / 1.1
 	var hw: float = s.x / 2.0
 	var body_col: Color = tint if tint.a > 0.0 else cfg.color
@@ -169,6 +172,34 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	else:
 		for x in [-1.0, 1.0]: # roof rails, so the SUV reads as one
 			Look.hull(shell, Vector3(x * hw * 0.62, roof + 0.09, half * 0.1), Vector3(0.09, 0.07, s.z * 0.42), chrome)
+	# Hard-surface detail. Each of these is a 12-triangle hull: the point is that a
+	# manufactured car has seams, intakes and vents, and their shadow lines are most
+	# of what makes paint read as moulded panels rather than as a coloured shell.
+	var seam := Color(0.02, 0.02, 0.03, 0.0)
+	# Hood vents and a cowl seam
+	for x in [-1.0, 1.0]:
+		Look.hull(shell, Vector3(x * hw * 0.34, belt - 0.015, -half * 0.52), Vector3(hw * 0.5, 0.05, 0.5), seam)
+		Look.hull(shell, Vector3(x * hw * 0.34, belt - 0.03, -half * 0.52), Vector3(hw * 0.34, 0.05, 0.34), seam)
+	Look.hull(shell, Vector3(0, belt + 0.005, -half * 0.30), Vector3(hw * 1.94, 0.05, 0.05), seam)
+	Look.hull(shell, Vector3(0, belt + 0.005, half * 0.70), Vector3(hw * 1.9, 0.05, 0.05), seam)
+	# Door shut lines, two per side
+	for x in [-1.0, 1.0]:
+		for z in [-half * 0.12, half * 0.34]:
+			Look.hull(shell, Vector3(x * (hw + 0.005), belt - 0.16, z), Vector3(0.03, 0.34, 0.04), seam)
+		# Side vent behind the front wheel: three slats
+		for slat in 3:
+			Look.hull(shell, Vector3(x * (hw + 0.006), belt - 0.1 - slat * 0.075, -half * 0.34), Vector3(0.04, 0.05, 0.42), seam)
+	# Front bumper intakes
+	for x in [-1.0, 1.0]:
+		Look.hull(shell, Vector3(x * hw * 0.52, 0.5, -half - 0.01), Vector3(hw * 0.5, 0.3, 0.12), trim)
+	# Rear diffuser: five fins under the tail
+	for fin in 5:
+		Look.hull(shell, Vector3((fin - 2) * hw * 0.34, 0.3, half * 0.94), Vector3(0.05, 0.22, 0.5), trim)
+	Look.hull(shell, Vector3(0, 0.26, half * 0.9), Vector3(hw * 1.7, 0.06, 0.6), trim)
+	# Lamp housings: a dark surround so the lamp sits in a recess
+	for x in [-1.0, 1.0]:
+		Look.hull(shell, Vector3(x * hw * 0.62, belt - 0.16, -half * 0.99), Vector3(0.42, 0.19, 0.03), seam)
+		Look.hull(shell, Vector3(x * hw * 0.62, belt - 0.14, half * 0.99), Vector3(0.44, 0.18, 0.03), seam)
 	# Bumpers, grille, skid plate, plate lamps, exhaust
 	for z in [-half - 0.02, half + 0.02]:
 		Look.hull(shell, Vector3(0, 0.36, z * 1.001), Vector3(s.x * 0.86, 0.16, 0.14), chrome)
@@ -226,6 +257,26 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	var blot := PlaneMesh.new()
 	blot.size = Vector2(s.x * 1.7, s.z * 1.35)
 	add_mesh(blot, Look.soft(Color(0, 0, 0, 0.85))).position.y = -0.12
+	# Headlight beams: two cones of additive fog, narrow at the lamp, wide ahead.
+	# They live on the car so they always point where the lamps point.
+	var cone := CylinderMesh.new()
+	cone.top_radius = 2.3
+	cone.bottom_radius = 0.14
+	cone.height = 15.0
+	cone.radial_segments = 10
+	cone.rings = 1
+	cone.cap_top = false
+	cone.cap_bottom = false
+	for x in [-1.0, 1.0]:
+		var b := MeshInstance3D.new()
+		b.mesh = cone
+		b.material_override = Look.beam()
+		b.position = Vector3(x * hw * 0.62, belt - 0.16, -half - 7.6)
+		b.rotation = Vector3(-PI / 2.0, 0, 0)
+		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		b.visible = false
+		add_child(b)
+		beams.append(b)
 	var puff := QuadMesh.new()
 	puff.size = Vector2(1.3, 1.3)
 	var smoke := Look.soft(Color(0.6, 0.55, 0.5, 0.45))
@@ -239,6 +290,21 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	dust.position = Vector3(0, 0.1, -s.z / 2)
 	dust.emitting = false
 	add_child(dust)
+
+# Beams are only worth their fill rate when the air is dark or thick, so the game
+# decides when they exist and how strong they are.
+# The cone runs from the lamp (narrow end, at z = -half) forward (wide end), so it
+# is centred half a beam ahead of the front bumper.
+func show_beams(on: bool, strength := 0.16, span := 15.0) -> void:
+	for b in beams:
+		b.visible = on
+		if not on: continue
+		var m = b.material_override
+		m.set_shader_parameter("strength", strength)
+		m.set_shader_parameter("beam_len", span)
+		var cone = b.mesh
+		cone.height = span
+		b.position.z = -half_len - span * 0.5
 
 func place(a: float, lane: float) -> void:
 	var p: Vector3 = world.track_point(a)
