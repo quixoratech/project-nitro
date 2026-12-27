@@ -406,7 +406,9 @@ func border() -> void:
 		if flat == Vector3.ZERO: flat = Vector3.RIGHT
 		var basis := Basis.looking_at(flat, Vector3.UP)
 		mid.y = height(mid.x, mid.z) - 0.15
-		var xf := Transform3D(basis.scaled_local(Vector3(1.0, 1.0, span)), mid)
+		# Basis columns are the local axes, so scaling the Z column stretches the
+		# barrier segment along the wall without touching its width or height.
+		var xf := Transform3D(Basis(basis.x, basis.y, basis.z * span), mid)
 		mm.set_instance_transform(n, xf)
 		mm.set_instance_color(n, Color(0.86, 0.86, 0.88) * rng.randf_range(0.9, 1.08))
 		band_mm.set_instance_transform(n, Transform3D(basis, mid + Vector3.UP * 0.0))
