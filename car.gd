@@ -314,7 +314,7 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 # begin.
 func start_engine() -> void:
 	if engine or crank > 0.0: return
-	crank = 0.5
+	crank = 0.35
 
 # Beams are only worth their fill rate when the air is dark or thick, so the game
 # decides when they exist and how strong they are.

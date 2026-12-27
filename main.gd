@@ -856,7 +856,10 @@ func _physics_process(dt: float) -> void:
 	if time < 0.0 and is_instance_valid(player) and not player.engine:
 		time = -3.0
 		ign_wait += dt
-		if ign_wait > 15.0: player.start_engine()
+		# Pressing the throttle is also a way to start: a player who does not read
+		# the button should drive, not sit on the line. Eight seconds covers someone
+		# who is looking for the ignition instead.
+		if ign_wait > 8.0 or Input.is_action_pressed("gas"): player.start_engine()
 	if Input.is_action_just_pressed("start_engine"): ignite()
 	if Input.is_action_just_pressed("camera"): cycle_cam()
 	if mode == 1 and time >= 0.0: replay()
