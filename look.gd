@@ -236,6 +236,15 @@ static func rust() -> StandardMaterial3D:
 	m.normal_texture = noise(0.05, true)
 	return m
 
+# Backlight is the Compatibility renderer's stand-in for subsurface scattering:
+# light comes through the leaves instead of stopping dead at them.
+static func foliage() -> StandardMaterial3D:
+	var m := std(Color.WHITE)
+	m.backlight_enabled = true
+	m.backlight = Color(0.34, 0.5, 0.22)
+	m.roughness = 0.92
+	return m
+
 static func stone() -> StandardMaterial3D:
 	var m := std(Color.WHITE)
 	m.normal_enabled = true

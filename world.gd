@@ -137,7 +137,7 @@ func scatter() -> void:
 			solid(body, Transform3D(Basis(), p + Vector3.UP * h * 0.5), Vector3(1.6, h, 1.6))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.material_override = Look.stone() if r == 0 else Look.std(Color.WHITE)
+		mmi.material_override = Look.stone() if r == 0 else Look.foliage()
 		add_child(mmi)
 
 # The neon quarter used to be 80 identical 3.6 x 14 x 3.6 boxes painted with a
@@ -211,7 +211,7 @@ func grass() -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.name = "grass"
-	var m := Look.std(Color.WHITE)
+	var m := Look.foliage()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mmi.material_override = m
 	mmi.visibility_range_end = 400.0

@@ -19,7 +19,9 @@ When a script fails, the runner re-echoes its `FAIL` / `SCRIPT ERROR` / `ERROR:`
 a GitHub Actions `::error` annotation, so the reason appears in the checks UI and can be
 read through the API without the raw log. A script that passes but still logged `ERROR:`
 lines gets a `::warning` annotation instead, because Godot prints script errors and
-carries on: the exit code alone does not prove a call worked.
+carries on: the exit code alone does not prove a call worked. Leaked-RID lines from
+quitting with nodes alive are filtered out of that check; `save.gd`'s "Parse JSON
+failed" lines are deliberate, since that test feeds the loader broken files.
 
 A single script can be run on its own:
 
