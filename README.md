@@ -60,6 +60,22 @@ assertions; the rest are diagnostics that print numbers for a human to read. See
 use the same `user://` folder as the game — they keep one backup of your profile as
 `user://save.before-tests.json`.
 
+## What it looks like
+
+Compatibility renderer, no textures beyond procedural noise: the budget is a phone.
+Interiors of the look that matter:
+
+* **Paint** - metallic base, Fresnel lacquer lobe, distance-faded flake.
+* **City** - seven tower silhouettes with set-backs and cornices, instanced at street
+  scale, windows lit after dark, neon signage on the blocks.
+* **Wet road** - puddle-masked gloss with a planar reflection from a mirrored camera
+  on High and Ultra.
+* **Night** - additive headlight beams, bloom on the emissive lamps and signs.
+* **Speed** - radial motion blur above 50 km/h, stronger on nitro.
+
+Four presets (Low to Ultra) control all of it, and every preset trades 3D resolution
+before it trades detail. See `MOBILE_OPTIMIZATION.md` for the table.
+
 ## Get the APK on your phone
 
 Every push to `main` (and every `v*` tag) builds an APK on GitHub's runners and
