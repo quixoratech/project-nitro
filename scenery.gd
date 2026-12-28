@@ -17,7 +17,9 @@ func material(c: Color, glow: bool) -> Material:
 
 func block(size: Vector3, xf: Transform3D, c: Color, solid := true, glow := false) -> void:
 	var key := "%s|%s" % [c.to_html(), glow]
-	if not groups.has(key): groups[key] = []
+	if not groups.has(key):
+		groups[key] = []
+		material(c, glow)  # fills mats[key], which flush() draws the group with
 	groups[key].append(xf * Transform3D(Basis.from_scale(size), Vector3.ZERO))
 	if solid: world.solid(body, xf, size)
 
