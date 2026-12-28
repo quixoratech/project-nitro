@@ -197,6 +197,22 @@ func _ready() -> void:
 	if not safe: street()
 	await get_tree().process_frame
 	border()
+	# Compiling a shader is the one piece of work that cannot be split up: it happens
+	# the first time a material is drawn, in the frame that draws it. Ten materials in
+	# one frame is between half a second and three seconds of stall on a phone, and a
+	# stall that long is what Android answers with "System UI isn't responding". So the
+	# first draw is staggered: everything starts hidden, and a few objects are shown per
+	# frame until it is all visible again. Nobody sees it — this happens behind the menu.
+	var parts: Array = []
+	for c in get_children():
+		if c is GeometryInstance3D: parts.append(c)
+	for c in parts: c.visible = false
+	var shown := 0
+	for c in parts:
+		if c.name == "grass" and not grass_want: continue
+		c.visible = true
+		shown += 1
+		if shown % 5 == 0: await get_tree().process_frame
 
 func terrain(cx: int, cz: int, res: int, mid: Vector3) -> MeshInstance3D:
 	var st := SurfaceTool.new()
