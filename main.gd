@@ -127,7 +127,7 @@ func _ready() -> void:
 	safe = FileAccess.file_exists(SAFE_FILE) and FileAccess.get_file_as_string(SAFE_FILE) == "1"
 	# A phone starts at Low and is raised by the frame-rate check below if it can
 	# take it. Handing a phone a preset by its RAM was a guess that crashed one.
-	if data.quality < 0: data.quality = 1 if weak else 2
+	if data.quality < 0: data.quality = 1
 	Engine.max_physics_steps_per_frame = 3
 	var sky := Sky.new()
 	sky.sky_material = Look.sky()
@@ -376,10 +376,13 @@ func apply_quality() -> void:
 	# close enough for anyone to notice the softening.
 	vp.scaling_3d_scale = [0.68, 0.8, 0.92, 1.0][q]
 	scale_ceiling = vp.scaling_3d_scale
-	Engine.max_fps = [30, 45, 60, 60][q]
+	Engine.max_fps = [30, 45, 60, 60][q] if not mobile else [30, 40, 55, 60][q]
 	# Anti-aliasing: the preset picks one, unless the player overrode it
 	var aa: int = clampi(int(data.aa), -1, AA_NAMES.size() - 1)
 	if aa < 0: aa = [0, 1, 2, 3][q]
+	# MSAA on a tile-based mobile GPU is paid for in bandwidth, and beyond FXAA the
+	# difference is invisible on a 6-inch screen.
+	if mobile and aa >= 2: aa = 1
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][aa]
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if aa == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
 	# Shadows: cascades near the car on the low end, four splits out to the horizon on top
@@ -391,12 +394,15 @@ func apply_quality() -> void:
 	sun.directional_shadow_split_2 = 0.28
 	sun.directional_shadow_split_3 = 0.6
 	# Bloom and colour grading
-	env.glow_enabled = q >= 2
+	# Glow and colour grading are the two effects that cost the most fill rate per
+	# pixel on a phone, and the ones whose absence nobody notices at 60 frames a
+	# second on a 6-inch screen.
+	env.glow_enabled = q >= 2 and not mobile
 	env.glow_intensity = [0.4, 0.5, 0.7, 0.9][q]
 	env.glow_bloom = [0.0, 0.02, 0.06, 0.1][q]
 	env.glow_hdr_threshold = 1.05
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT if q >= 3 else Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.adjustment_enabled = q >= 3
+	env.adjustment_enabled = q >= 3 and not mobile
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.1
 	# World detail: grass, city lights and the draw distance
@@ -412,7 +418,12 @@ func apply_quality() -> void:
 	if world.far_mat != null: world.far_mat.set_shader_parameter("night", world.night)
 	if decor.water != null: decor.water.visible = q >= 1
 	env.fog_density = [0.007, 0.0045, 0.003, 0.0022][q]
-	cam.far = [180.0, 300.0, 460.0, 620.0][q]
+	cam.far = [180.0, 300.0, 460.0, 620.0][q] if not mobile else [180.0, 260.0, 340.0, 460.0][q]
+	# Two cascades instead of four below Ultra: the fourth split covers ground that is
+	# already inside the fog on a phone.
+	if mobile and q < 3:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if q >= 1 else DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.directional_shadow_max_distance = [40.0, 55.0, 75.0, 150.0][q]
 	# Two shader switches that exist only for the bottom preset
 	if world.ground is ShaderMaterial: world.ground.set_shader_parameter("detail_layers", 1.0 if q >= 1 else 0.5)
 	if env.sky != null: env.sky.sky_material.set_shader_parameter("cloud_detail", [0.5, 1.0, 1.0, 1.0][q])
@@ -591,7 +602,7 @@ func reset_profile() -> void:
 	for path in [SAVE, SAVE_BAK, SAVE_TMP, GHOST, STAGE]:
 		DirAccess.remove_absolute(path)
 	data = fresh_data()
-	if data.quality < 0: data.quality = 1 if weak else 2
+	if data.quality < 0: data.quality = 1
 	confirm_reset = false
 	save()
 	apply_quality()
@@ -964,19 +975,19 @@ func start() -> void:
 	# the top of the screen at a size you can read at a glance, with the gear beside
 	# it and the nitro bar underneath.
 	big_speed = label(ui, "0", 96)
-	big_speed.position = Vector2(s.x * 0.5 - 200, 2)
-	big_speed.size = Vector2(400, 110)
+	big_speed.position = Vector2(s.x * 0.5 - 200, 0)
+	big_speed.size = Vector2(400, 104)
 	big_speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var unit := label(ui, "KM/H", 24)
-	unit.position = Vector2(s.x * 0.5 - 200, 96)
-	unit.size = Vector2(400, 30)
+	unit.position = Vector2(s.x * 0.5 - 200, 100)
+	unit.size = Vector2(400, 28)
 	unit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	unit.add_theme_color_override("font_color", Color(1.0, 0.72, 0.2))
 	# The gear sits beside the unit rather than floating over the corner of the number,
 	# where it read as a stray digit next to the speed.
 	gear_tag = label(ui, "", 26)
-	gear_tag.position = Vector2(s.x * 0.5 + 84, 96)
-	gear_tag.size = Vector2(150, 34)
+	gear_tag.position = Vector2(s.x * 0.5 + 86, 98)
+	gear_tag.size = Vector2(120, 30)
 	gear_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	gear_tag.add_theme_color_override("font_color", Color(0.7, 0.92, 1.0, 0.95))
 	bar = ProgressBar.new()
@@ -1006,17 +1017,19 @@ func start() -> void:
 	var h: float = s.y
 	var m: float = 14.0
 	var r: float = clampf(minf(w, h) * 0.105, 50.0, 92.0)
-	var step: float = r * 2.16
+	var step: float = r * 2.4
 	# Steering, bottom left
 	pad("left", "left", Vector2(m + r, h - m - r), r * 2.0)
 	pad("right", "right", Vector2(m + r + step, h - m - r), r * 2.0)
 	# Pedals, bottom right
-	pad("gas", "gas", Vector2(w - m - r, h - m - r), r * 2.1)
+	pad("gas", "gas", Vector2(w - m - r, h - m - r), r * 2.0)
 	pad("brake", "brake", Vector2(w - m - r - step, h - m - r), r * 2.0)
 	# Nitro and handbrake above the pedals, where a right thumb can reach without
 	# letting go of the throttle.
-	pad_nitro = pad("nitro", "nitro", Vector2(w - m - r * 0.9, h - m - step - r * 0.1), r * 1.6)
-	pad("drift", "drift", Vector2(w - m - r * 0.9 - step * 0.86, h - m - step - r * 0.1), r * 1.6)
+	# 3r up from the bottom margin clears the pedal row by a thumb's width: the old
+	# 2.16r spacing put nitro and drift on top of gas and brake.
+	pad_nitro = pad("nitro", "nitro", Vector2(w - m - r * 0.9, h - m - r * 3.1), r * 1.6)
+	pad("drift", "drift", Vector2(w - m - r * 0.9 - step * 0.86, h - m - r * 3.1), r * 1.6)
 	# Once-per-race buttons, top left under the readout, and top right beside the map.
 	var ic: float = clampf(r * 0.86, 44.0, 74.0)
 	cam_btn = icon_button("cam", cycle_cam, Vector2(m, 134.0), ic)
@@ -1134,10 +1147,20 @@ func _physics_process(dt: float) -> void:
 	# it is what keeps the frame rate up on a phone the preset was too generous for.
 	if time > 3.0:
 		var vps := get_viewport()
-		slow = slow + dt if fps < 26.0 else maxf(0.0, slow - dt * 0.5)
-		if slow > 3.0:
+		slow = slow + dt if fps < 24.0 else maxf(0.0, slow - dt * 0.5)
+		if slow > 1.5:
 			slow = 0.0
-			vps.scaling_3d_scale = maxf(0.42, vps.scaling_3d_scale - 0.05)
+			# Big steps, and the two effects that cost the most go first. A game that
+			# runs at 20 frames and looks expensive is worse than one that runs at 40
+			# and looks plain, and a phone that stalls completely is worse than both.
+			vps.scaling_3d_scale = maxf(0.42, vps.scaling_3d_scale - 0.1)
+			if vps.scaling_3d_scale <= 0.6:
+				env.glow_enabled = false
+				env.adjustment_enabled = false
+			if vps.scaling_3d_scale <= 0.5:
+				sun.shadow_enabled = false
+				world.grass_want = false
+				if world.has_node("grass"): world.get_node("grass").visible = false
 		elif fps > 48.0 and vps.scaling_3d_scale < scale_ceiling:
 			# Give the resolution back when the frame budget has room. Without this
 			# one bad moment early in a race left the game permanently soft.

@@ -59,6 +59,19 @@ func layout() -> void:
 			# The old HUD was made of plain Buttons wearing the default dark theme
 			# box: that is where the grey rectangles over the track came from.
 			c.ok("no plain button in the race hud", false)
+	# Two thumbs, seven pads: no two drawn rectangles may overlap, or one button is
+	# stealing the other's presses. This is the check that would have caught the nitro
+	# pad sitting on top of the throttle.
+	var rects := []
+	for n in m.ui.get_children():
+		if n is TouchScreenButton:
+			var tex: Texture2D = n.texture_normal
+			if tex == null: continue
+			rects.append(Rect2(n.position, Vector2(tex.get_width(), tex.get_height()) * n.scale))
+	for i in rects.size():
+		for j in range(i + 1, rects.size()):
+			if rects[i].intersects(rects[j]):
+				c.ok("pads do not overlap", false)
 	c.ok("all seven pads are there", pads >= 7)
 	c.ok("the corner buttons are there", buttons >= 2)
 
