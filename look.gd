@@ -440,9 +440,14 @@ static func foliage() -> StandardMaterial3D:
 static func stone() -> StandardMaterial3D:
 	var m := std(Color.WHITE)
 	m.normal_enabled = true
-	m.normal_texture = noise(0.025, true, true)
+	# Tighter, less cellular normal detail: the old one put one huge bump across a
+	# whole boulder, which is why they looked like painted foam.
+	m.normal_texture = noise(0.11, true, false)
+	m.normal_scale = 1.6
 	m.uv1_triplanar = true
-	m.uv1_scale = Vector3.ONE * 0.45
+	m.uv1_scale = Vector3.ONE * 0.6
+	m.roughness = 1.0
+	m.metallic = 0.0
 	return m
 
 # One flat triangle facing away from "inside", whatever order it is given in
@@ -506,6 +511,41 @@ static func blob(st: SurfaceTool, at: Vector3, size: Vector3, col: Color, jitter
 		var shade := clampf(0.75 + ((p[0].y - at.y) / size.y) * 0.45, 0.4, 1.15)
 		tri(st, p[0], p[1], p[2], at, col * Color(shade, shade, shade))
 
+# A rock: a twelve-sided sphere pushed around by two noises (one broad for the overall
+# shape, one tight for the chipped edges), shaded per facet with a little moss on
+# whatever faces the sky.
+static func rock(st: SurfaceTool, at: Vector3, size: Vector3, seed_: int) -> void:
+	var s := SphereMesh.new()
+	s.radius = 1.0
+	s.height = 2.0
+	s.radial_segments = 11
+	s.rings = 6
+	var arr := s.get_mesh_arrays()
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var broad := FastNoiseLite.new()
+	broad.seed = seed_
+	broad.frequency = 0.75
+	var fine := FastNoiseLite.new()
+	fine.seed = seed_ + 91
+	fine.frequency = 2.6
+	var base := Color(0.3, 0.28, 0.26)
+	for i in range(0, idx.size(), 3):
+		var p := []
+		var up := 0.0
+		for k in 3:
+			var q: Vector3 = v[idx[i + k]]
+			var d: float = 0.72 + 0.55 * broad.get_noise_3dv(q * 1.7) + 0.14 * fine.get_noise_3dv(q * 4.0)
+			p.append(at + q * size * d)
+			up += q.y
+		up /= 3.0
+		# Facet-to-facet variation, darker underneath, moss where it faces up
+		var shade: float = clampf(0.72 + ((p[0].y - at.y) / size.y) * 0.4, 0.35, 1.15)
+		var tint: Color = base * Color(shade, shade, shade) * Color(1.0, 1.0, 1.0 + 0.12 * fine.get_noise_3dv(p[0] * 3.0))
+		if up > 0.35:
+			tint = tint.lerp(Color(0.2, 0.3, 0.12), clampf((up - 0.35) * 1.2, 0.0, 0.45))
+		tri(st, p[0], p[1], p[2], at, tint)
+
 static func cone(st: SurfaceTool, y0: float, y1: float, r: float, col: Color) -> void:
 	for k in 9:
 		var a := Vector3(cos(k * TAU / 9.0) * r, y0 + (k % 2) * 0.25, sin(k * TAU / 9.0) * r)
@@ -517,8 +557,12 @@ static func prop(kind: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if kind == 0:
-		blob(st, Vector3(0, 0.7, 0), Vector3(1.8, 1.3, 1.5), Color(0.34, 0.2, 0.12), 0.9, 3)
-		blob(st, Vector3(1.5, 0.3, 0.6), Vector3(0.8, 0.6, 0.7), Color(0.3, 0.18, 0.11), 0.9, 5)
+		# A boulder, not a lump of clay: more facets, an angular displacement instead of
+		# a smooth bulge, and a colour that varies per facet so the light catches the
+		# edges. Moss on the top faces is what makes it read as stone outdoors.
+		rock(st, Vector3(0, 0.75, 0), Vector3(1.9, 1.35, 1.6), 3)
+		rock(st, Vector3(1.55, 0.3, 0.65), Vector3(0.85, 0.62, 0.75), 7)
+		rock(st, Vector3(-1.2, 0.2, -0.8), Vector3(0.6, 0.45, 0.55), 11)
 	else:
 		cone(st, 0.0, 2.6, 0.28, Color(0.16, 0.09, 0.05))
 		if kind == 1:

@@ -28,7 +28,7 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
-const VER := "1.6"
+const VER := "1.7"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 var data := {}
@@ -75,7 +75,6 @@ var cam_btn: TextureButton
 var cam_tag: Label
 var big_speed: Label
 var gear_tag: Label
-var tuned := false
 var tune_time := 0.0
 var tune_fps := 0.0
 var tune_frames := 0
@@ -303,7 +302,7 @@ func fresh_data() -> Dictionary:
 	return {
 		"version": SAVE_VERSION, "cam": 0, "map": 0,
 		"credits": 0, "owned": [0], "car": 0, "best": 0.0, "quality": -1, "far_cam": false,
-		"aa": -1, "fps_show": true,
+		"aa": -1, "fps_show": true, "ceiling": 3,
 		"up": [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
 		"paint": [0, 0, 0],
 		"weather": 0, "sfx": 0.8, "music": 0.5,
@@ -346,6 +345,10 @@ func stat_block(v) -> Dictionary:
 func sanitize() -> void:
 	data.car = clampi(int(num(data.car)), 0, Car.CARS.size() - 1)
 	data.quality = clampi(int(num(data.quality, -1.0)), -1, PRESETS.size() - 1)
+	# The preset the player chose in Settings. The automatic tuner may drop below it and
+	# come back up to it, but it never climbs past it on its own.
+	data.ceiling = clampi(int(num(data.ceiling, 3.0)), 0, PRESETS.size() - 1)
+	if int(data.quality) >= 0: data.ceiling = maxi(int(data.ceiling), int(data.quality))
 	# -1 means "follow the preset"; the switch also accepts junk from a hand-edited file
 	data.aa = clampi(int(num(data.aa, -1.0)), -1, AA_NAMES.size() - 1)
 	data.fps_show = flag(data.fps_show if data.has("fps_show") else true)
@@ -400,6 +403,11 @@ func apply_quality() -> void:
 	# that is the difference between 30 and 45 frames, and the car is the only object
 	# close enough for anyone to notice the softening.
 	vp.scaling_3d_scale = [0.68, 0.8, 0.92, 1.0][q]
+	# A phone never renders the 3D at native resolution, whatever the preset says: on a
+	# 1080p panel that is four times the fill rate for a difference nobody can see on a
+	# six-inch screen. This has to happen before scale_ceiling is read, or the dynamic
+	# scaler climbs straight back to the value the preset asked for.
+	if mobile: vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.9 if not weak else 0.78)
 	scale_ceiling = vp.scaling_3d_scale
 	Engine.max_fps = [30, 45, 60, 60][q] if not mobile else [30, 40, 55, 60][q]
 	# Anti-aliasing: the preset picks one, unless the player overrode it
@@ -443,12 +451,13 @@ func apply_quality() -> void:
 	if world.far_mat != null: world.far_mat.set_shader_parameter("night", world.night)
 	if decor.water != null: decor.water.visible = q >= 1
 	env.fog_density = [0.007, 0.0045, 0.003, 0.0022][q]
-	cam.far = [180.0, 300.0, 460.0, 620.0][q] if not mobile else [180.0, 260.0, 340.0, 460.0][q]
-	# Two cascades instead of four below Ultra: the fourth split covers ground that is
-	# already inside the fog on a phone.
-	if mobile and q < 3:
+	cam.far = [180.0, 300.0, 460.0, 620.0][q] if not mobile else [180.0, 260.0, 340.0, 380.0][q]
+	# Two cascades instead of four, at every preset on a phone: the third and fourth
+	# splits cover ground that is already inside the fog there, and each one is another
+	# draw of the whole shadow-casting scene.
+	if mobile:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if q >= 1 else DirectionalLight3D.SHADOW_ORTHOGONAL
-		sun.directional_shadow_max_distance = [40.0, 55.0, 75.0, 150.0][q]
+		sun.directional_shadow_max_distance = [40.0, 55.0, 75.0, 90.0][q]
 	# Two shader switches that exist only for the bottom preset
 	# Both of these are one extra texture sample in a fragment shader, and both of them
 	# are the difference between a landscape and a painted carpet. They are on at every
@@ -624,6 +633,7 @@ func settings() -> void:
 # but it comes back to Settings instead of dumping the player in the main menu.
 func set_opt(key: String, value) -> void:
 	data[key] = value
+	if key == "quality" and int(value) >= 0: data.ceiling = int(value)
 	sanitize()
 	save()
 	apply_quality()
@@ -1199,19 +1209,29 @@ func _physics_process(dt: float) -> void:
 	# One preset step in either direction, once per launch, after a few seconds of
 	# real racing. Dynamic resolution handles dips; this handles a phone that was
 	# simply given the wrong preset, without asking the player to guess.
-	if not tuned and time > 4.0:
+	# The preset adapts for the whole race instead of being decided once, four seconds
+	# in. "Ultra does not run on my phone" is not a setting problem, it is a game that
+	# handed a phone a preset it could not hold and then never took it back. It now walks
+	# down until the frame rate is playable, and back up (never above the preset chosen in
+	# Settings) when there is room.
+	if time > 3.0:
 		tune_time += dt
 		tune_fps += fps
 		tune_frames += 1
-		if tune_time > 4.0:
-			tuned = true
+		if tune_time > 3.0 and tune_frames > 30:
 			var avg: float = tune_fps / maxf(1.0, float(tune_frames))
-			var q: int = clampi(int(data.quality), 0, 3)
-			var step := 0
-			if avg < 26.0 and q > 0: step = -1
-			elif avg > 52.0 and q < (2 if mobile else 3): step = 1
-			if step != 0:
-				data.quality = clampi(q + step, 0, 3)
+			tune_time = 0.0
+			tune_fps = 0.0
+			tune_frames = 0
+			var q: int = clampi(int(data.quality), 0, PRESETS.size() - 1)
+			var cap: int = clampi(int(data.ceiling), 0, PRESETS.size() - 1)
+			if avg < 24.0 and q > 0:
+				data.quality = q - 1
+				save()
+				apply_quality()
+				print("quality %d -> %d at %.0f fps" % [q, data.quality, avg])
+			elif avg > 55.0 and q < cap:
+				data.quality = q + 1
 				save()
 				apply_quality()
 				print("quality %d -> %d at %.0f fps" % [q, data.quality, avg])
@@ -1440,7 +1460,9 @@ func _process(dt: float) -> void:
 	if to_focus.length() > 0.01 and absf(to_focus.normalized().dot(Vector3.UP)) < 0.995:
 		cam.look_at(focus)
 	cam.fov = fov
-	if not safe: decor.reflect(cam, int(data.quality) >= 2 and racing)
+	# A mirrored camera is a second render of the scene every frame. It is the one thing
+	# that made the pond areas drop to single-digit frames, so it is desktop only.
+	if not safe: decor.reflect(cam, int(data.quality) >= 2 and racing and not mobile)
 	extras.rain.position = cam.position + Vector3.UP * 9.0
 	update_wet()
 	update_blur()
