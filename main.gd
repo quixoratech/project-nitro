@@ -32,6 +32,11 @@ const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 var data := {}
 var confirm_reset := false
+# True once the world, the road, the decor and the sound are all built. The headless
+# tests wait on this instead of guessing a frame number: every await in the build path
+# moves the finish line, and a guessed number is a test that fails because the game
+# got faster at loading.
+var built := false
 var world
 var player
 var cars: Array = []
@@ -226,6 +231,7 @@ func _ready() -> void:
 	apply_quality()
 	show_menu("Safe mode: last run stopped at %s. " % last_stage if safe else "")
 	mark("menu")
+	built = true
 	ghost.hide()
 	if racing: save()
 	mark("drawing first frame")

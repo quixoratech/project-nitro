@@ -18,17 +18,28 @@ func _initialize() -> void:
 	root.add_child(m)
 
 func _process(_d: float) -> bool:
+	# The world is built across frames now: wait for it rather than guessing a frame
+	# number. The counter is a dead-man switch, not a budget — if the build threw an
+	# error the coroutine is gone and nothing will ever set this flag.
+	if not m.built:
+		if Engine.get_process_frames() > 3000:
+			push_error("the world never finished building")
+			quit(1)
+			return true
+		return false
 	f += 1
 	if f == 40:
 		m.mode = 0
 		m.start()
 		c.ok("the hud is built", m.ui.get_child_count() > 0)
 		c.ok("the nitro pad exists", is_instance_valid(m.pad_nitro))
-		# Out of the start-line freeze and with the engine running, or the car's own
-		# physics returns before it ever looks at the bottle.
+	if f == 44:
+		# Past the countdown, engine on, car released: otherwise Car._physics_process
+		# returns at the freeze check before it ever looks at the bottle, and the
+		# race scene re-freezes the car on the start line every frame.
+		m.time = 4.0
 		m.player.engine = true
 		m.player.freeze = false
-	if f == 44:
 		Input.action_press("nitro")
 	if f == 104:
 		Input.action_release("nitro")

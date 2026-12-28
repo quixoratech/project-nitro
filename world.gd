@@ -203,7 +203,9 @@ func _ready() -> void:
 	# stall that long is what Android answers with "System UI isn't responding". So the
 	# first draw is staggered: everything starts hidden, and a few objects are shown per
 	# frame until it is all visible again. Nobody sees it — this happens behind the menu.
+	# A headless runner has no shaders to compile, so the stagger would only cost frames
 	var parts: Array = []
+	if DisplayServer.get_name() == "headless": return
 	for c in get_children():
 		if c is GeometryInstance3D: parts.append(c)
 	for c in parts: c.visible = false
