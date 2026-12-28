@@ -76,6 +76,10 @@ var far_mat: ShaderMaterial
 # Set by main.gd before this node enters the tree: a phone gets fewer obstacles,
 # fewer collision bodies and less grass so both startup and the frame budget fit.
 var lite := false
+# Set when the whole world has actually been built. main.gd waits on it: the build is
+# a coroutine, so returning from add_child() means "the first chunk is started", not
+# "the world is there".
+var built := false
 var chunks: Array[MeshInstance3D] = []
 
 func theme(i: int) -> Dictionary: return MAPS[clampi(i, 0, MAPS.size() - 1)]
@@ -109,7 +113,15 @@ func height(x: float, z: float) -> float:
 	var i := int(s) % 4
 	var amp := lerpf(amps[i], amps[(i + 1) % 4], smoothstep(0.7, 1.0, s - floorf(s)))
 	var rad := Vector2(x, z).length()
-	var h := base(a) * smoothstep(0.0, 90.0, rad) + noise.get_noise_2d(x, z) * amp * smoothstep(ROAD + 2.0, 50.0, absf(rad - track_r(a)))
+	var d := absf(rad - track_r(a))
+	var h := base(a) * smoothstep(0.0, 90.0, rad) + noise.get_noise_2d(x, z) * amp * smoothstep(ROAD + 2.0, 50.0, d)
+	# A shallow dip under the road corridor. The road is a ribbon drawn on top of the
+	# terrain and the terrain grid is four metres across, so in a dip the straight edge
+	# between two grid points rises above the ribbon and the road disappears into the
+	# dirt — a black wedge at every crest and every hollow. Twelve centimetres of dip
+	# under the corridor means the road always wins, and it is nothing under a wheel.
+	if d < 12.0:
+		h -= 0.12 * (1.0 - smoothstep(4.0, 12.0, d))
 
 	if rad < track_r(a) - 9.0:
 		for e in ENDS:
@@ -123,7 +135,9 @@ func side_dist(p: Vector2, e: float) -> float:
 
 func color_at(p: Vector3) -> Color:
 	var i := region(p)
-	if road_dist(p) < ROAD: return sand_col if i == 0 else Color(0.1, 0.1, 0.12)
+	var d := road_dist(p)
+	if d < 7.4: return Color(0.17, 0.17, 0.19)
+	if d < ROAD: return sand_col if i == 0 else Color(0.19, 0.18, 0.17)
 	if i == 1 and p.y > 6.0: return Color(0.92, 0.94, 0.98)
 	return grounds[i].darkened(absf(noise.get_noise_2d(p.z * 3.0, p.x * 3.0)) * 0.4)
 
@@ -145,13 +159,13 @@ func _ready() -> void:
 	apply_map()
 	noise.seed = 7
 	noise.frequency = 0.015
-	ground = mat(Color.WHITE) if safe else Look.terrain()
+	ground = Look.terrain()
 	var built := 0
 	for cx in range(-6, 6):
 		for cz in range(-6, 6):
 			var mid := Vector3((cx + 0.5) * SIZE, 0, (cz + 0.5) * SIZE)
 			if Vector2(mid.x, mid.z).length() > track_r(atan2(mid.z, mid.x)) + 140.0: continue
-			var mi := terrain(cx, cz, RES, mid)
+			var mi := terrain(cx, cz, RES if lite else 18, mid)
 			# Overlap the two detail levels and dither one out as the other fades in,
 			# so the swap at LOD_AT is not a visible pop.
 			mi.visibility_range_end = LOD_AT
@@ -172,7 +186,7 @@ func _ready() -> void:
 			# Yield every few chunks. Building the whole world in one frame blocked the
 			# main thread for seconds on a phone, which Android reports as an ANR and
 			# kills the app: that is a crash with no error in it.
-			if built % 8 == 0: await get_tree().process_frame
+			await get_tree().process_frame
 	# Each of these builds hundreds of instances. Yielding between them is the
 	# difference between one four-hundred-millisecond frame (which Android may kill
 	# the app for) and five ordinary ones.
@@ -187,6 +201,27 @@ func _ready() -> void:
 	if not safe: street()
 	await get_tree().process_frame
 	border()
+	# Compiling a shader is the one piece of work that cannot be split up: it happens
+	# the first time a material is drawn, in the frame that draws it. Ten materials in
+	# one frame is between half a second and three seconds of stall on a phone, and a
+	# stall that long is what Android answers with "System UI isn't responding". So the
+	# first draw is staggered: everything starts hidden, and a few objects are shown per
+	# frame until it is all visible again. Nobody sees it — this happens behind the menu.
+	# A headless runner has no shaders to compile, so the stagger would only cost frames
+	if DisplayServer.get_name() == "headless":
+		built = true
+		return
+	var parts: Array = []
+	for c in get_children():
+		if c is GeometryInstance3D: parts.append(c)
+	for c in parts: c.visible = false
+	var shown := 0
+	for c in parts:
+		if c.name == "grass" and not grass_want: continue
+		c.visible = true
+		shown += 1
+		if shown % 5 == 0: await get_tree().process_frame
+	built = true
 
 func terrain(cx: int, cz: int, res: int, mid: Vector3) -> MeshInstance3D:
 	var st := SurfaceTool.new()
@@ -252,7 +287,9 @@ func city() -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
 	var pal := [Color(0.52, 0.54, 0.6), Color(0.63, 0.59, 0.52), Color(0.44, 0.48, 0.56), Color(0.7, 0.66, 0.6), Color(0.47, 0.5, 0.54)]
-	var per := maxi(3, int(trees_per))
+	# Buildings are not trees: this used to borrow the tree count, so the lite world cut
+	# the neon quarter by a third as a side effect of scattering fewer bushes.
+	var per: int = 8 if not lite else 6
 	var tops: Array[Transform3D] = []
 	for v in 7:
 		var mesh: ArrayMesh = Look.building(v)
@@ -401,6 +438,10 @@ func border() -> void:
 	# One barrier segment, 1 m long on Z: foot, waist and cap, then a reflective band.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Skirt: the same barrier, continued a metre and a bit further down. The ring is
+	# one straight chord per segment over rolling ground, so without this the foot
+	# lifts off on the crests and vanishes into the hollows.
+	Look.hull(st, Vector3(0, -0.55, 0), Vector3(0.64, 1.70, 1.0), Color(0.55, 0.55, 0.58))
 	Look.hull(st, Vector3(0, 0.30, 0), Vector3(0.62, 0.60, 1.0), Color(0.68, 0.68, 0.7))
 	Look.hull(st, Vector3(0, 0.78, 0), Vector3(0.41, 0.42, 1.0), Color(0.62, 0.62, 0.65))
 	Look.hull(st, Vector3(0, 1.02, 0), Vector3(0.5, 0.1, 1.0), Color(0.54, 0.54, 0.57))
@@ -430,7 +471,7 @@ func border() -> void:
 		var flat := Vector3(q.x - p.x, 0, q.z - p.z).normalized()
 		if flat == Vector3.ZERO: flat = Vector3.RIGHT
 		var basis := Basis.looking_at(flat, Vector3.UP)
-		mid.y = height(mid.x, mid.z) - 0.15
+		mid.y = maxf(height(p.x, p.z), height(q.x, q.z)) - 0.35
 		# Basis columns are the local axes, so scaling the Z column stretches the
 		# barrier segment along the wall without touching its width or height.
 		var xf := Transform3D(Basis(basis.x, basis.y, basis.z * span), mid)

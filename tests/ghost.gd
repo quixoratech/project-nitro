@@ -10,6 +10,15 @@ func _initialize() -> void:
 	m = load("res://main.tscn").instantiate()
 	root.add_child(m)
 func _physics_process(_d: float) -> bool:
+	# The world is built across frames now: wait for it rather than guessing a frame
+	# number. The counter is a dead-man switch, not a budget — if the build threw an
+	# error the coroutine is gone and nothing will ever set this flag.
+	if not m.built:
+		if Engine.get_process_frames() > 3000:
+			push_error("the world never finished building")
+			quit(1)
+			return true
+		return false
 	f += 1
 	if f == 3:
 		m.mode = 1

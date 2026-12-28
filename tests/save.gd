@@ -31,6 +31,15 @@ func write(path: String, text: String) -> void:
 		g.close()
 
 func _physics_process(_d: float) -> bool:
+	# The world is built across frames now: wait for it rather than guessing a frame
+	# number. The counter is a dead-man switch, not a budget — if the build threw an
+	# error the coroutine is gone and nothing will ever set this flag.
+	if not m.built:
+		if Engine.get_process_frames() > 3000:
+			push_error("the world never finished building")
+			quit(1)
+			return true
+		return false
 	f += 1
 	# main.gd spends 30 frames getting its first picture out; wait for that to finish
 	if f < 40: return false
@@ -69,7 +78,11 @@ func run() -> void:
 	write(SAVE, '{"car": 99, "quality": 42, "weather": -3, "tod": 9, "level": 77, "owned": "junk", "up": [[9]], "paint": [7, 7], "orbs": [0, 0, 5, 400], "found": [1, "sky bridge"], "stats": {"km": "abc", "races": -4}, "credits": -5, "sens": 99}')
 	m.load_save()
 	c.between("bad car clamped", float(m.data.car), 0.0, 2.0)
-	c.between("bad quality clamped", float(m.data.quality), 0.0, 3.0)
+	# A save with no version is from an older build, and the old build pinned the
+	# quality preset; it is re-decided (auto) instead of trusted, which is what
+	# un-sticks a phone that was left on the bottom preset for two releases.
+	c.eq("old save goes back to auto quality", int(m.data.quality), -1)
+	c.between("bad quality clamped", float(m.data.quality), -1.0, 3.0)
 	c.between("bad aa clamped", float(m.data.aa), -1.0, 3.0)
 	c.between("bad weather clamped", float(m.data.weather), 0.0, 2.0)
 	c.between("bad time of day clamped", float(m.data.tod), 0.0, 2.0)

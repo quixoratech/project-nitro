@@ -25,9 +25,35 @@ func setup(w, scenery) -> void:
 		add_child(mi)
 		var face := Basis.looking_at(dir, Vector3.UP, true)
 		if i == 0: # bridge over the second road
-			scenery.block(Vector3(12, 0.6, 68), Transform3D(face, Vector3(0, y - 0.3, 0)), Color(0.45, 0.4, 0.38))
-			for s in [-6.0, 6.0]:
-				scenery.block(Vector3(0.5, 1.2, 68), Transform3D(face, Vector3(0, y + 0.6, 0) + face.x * s), Color(1.0, 0.55, 0.1))
+			# The deck used to be 12 m wide with the parapets at 6 m, which is inside
+			# the 7.6 m road it carries: the car drove into its own bridge and the
+			# orange rails hung off the edge of the strip. The deck is now wider than
+			# the road, runs the whole span instead of stopping short of both ends,
+			# and every parapet segment near the ring road is left out, because a rail
+			# across a junction is a wall in the middle of the road.
+			var deck: float = y - 0.28
+			var span: float = a.distance_to(b) + 6.0
+			var mid: Vector3 = (a + b) * 0.5
+			scenery.block(Vector3(17.0, 0.5, span), Transform3D(face, Vector3(mid.x, deck, mid.z)), Color(0.46, 0.43, 0.41))
+			var segs := 19
+			for n in segs:
+				var at: Vector3 = a.lerp(b, (n + 0.5) / float(segs))
+				if world.road_dist(at) < 13.0: continue
+				var seg_len: float = span / float(segs) + 0.25
+				for s in [-7.9, 7.9]:
+					scenery.block(Vector3(0.45, 0.9, seg_len), Transform3D(face, Vector3(at.x, y + 0.45, at.z) + face.x * s), Color(0.66, 0.64, 0.62))
+					# One glowing line along each parapet: this is the "Sky bridge",
+					# and a lit edge is what makes it a landmark instead of a wall.
+					scenery.block(Vector3(0.16, 0.12, seg_len), Transform3D(face, Vector3(at.x, y + 0.94, at.z) + face.x * s), Color(0.25, 0.9, 1.0), false, true)
+			# Piers only where the deck actually stands above the ground, and never in
+			# the ring road: a support that stops at the ground is structure, one that
+			# hovers is the glitch being complained about.
+			for n in 7:
+				var at: Vector3 = a.lerp(b, (n + 0.5) / 7.0)
+				var ground: float = world.height(at.x, at.z)
+				var drop: float = deck - ground
+				if drop > 0.9 and world.road_dist(at) > 12.0:
+					scenery.block(Vector3(3.4, drop, 3.4), Transform3D(face, Vector3(at.x, ground + drop * 0.5, at.z)), Color(0.4, 0.38, 0.37))
 			marks["Sky bridge"] = Vector3(0, y, 0)
 		else: # cave
 			for n in 6:

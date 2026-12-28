@@ -1,5 +1,71 @@
 # Changelog
 
+## 1.5
+
+The build where the screen stops lying about what the game is.
+
+**Safe mode was a trap.** It was sticky: once a launch ended in it, `user://safe.txt`
+stayed `"1"` for ever, and safe mode is a flat background colour, a lite world, no rain,
+no beams, no fog and `q = 0`. That is why the game looked like a pink void with a
+washed-out green hillside no matter what was selected in Settings. Reaching the menu now
+clears the flag, so the next launch is normal — and if that launch is the one that
+fails, the boot screen offers safe mode again. The Settings button clears it and
+rebuilds the scene in place instead of asking for a restart. Safe mode also keeps its
+sky and its terrain shader: it is a smaller world with the effects off, not a different
+game.
+
+**Every phone was treated as a weak phone.** `weak` was `OS.has_feature("mobile")`, so
+the world was always lite on a phone — two thirds of the trees, half the grass, less
+than half the lamps, no city past sixty metres — and no setting could undo it. It is now
+RAM and core count, and world density follows the quality preset instead.
+
+**The HUD had two layouts fighting over one screen.** The corner buttons were plain
+`Button`s with only an icon, and a `Button` sizes itself to its icon's native pixels:
+192-pixel art meant 200-pixel buttons laid out at hard-coded positions, whatever size
+they were asked for. Those were the grey rectangles floating over the track, the button
+that hung off the right edge, and the nitro bolt you could not reach. They are
+`TextureButton`s now, sized exactly, and every position is measured from a corner of the
+actual viewport with a margin, so a 20:9 phone and a 4:3 tablet both get the same
+layout. `tests/hud.gd` checks that every control is on screen and every pad has a real
+action.
+
+**The reset button did nothing at all.** It was drawn, it was wired to the `reset`
+action, and nothing ever read the action. It is now a recover: back onto the road at the
+current progress, upright, stopped.
+
+**Nitro.** It drained while the engine was off or at terminal speed, where it did
+nothing, and it drained fast: three seconds of push and sixteen to refill. It now only
+empties while it is actually pushing, gives 2× the engine force instead of 1.8×, and the
+button dims as the bottle empties so "nothing happened" is visible instead of mysterious.
+
+**The bridge.** The deck was 12 m wide with its parapets at ±6 m inside a 7.6 m road:
+the car hit the side of its own bridge, the rails stuck out past the deck at both ends,
+and the sloping ends of the strip had nothing under them. The deck is 17 m wide, runs
+the full span, the parapets stand outside the lane with a glowing lip, piers are built
+only where the deck is actually above the ground, and every parapet segment near the
+ring road is left out, because a rail across a junction is a wall in the middle of the
+road.
+
+**The edge barrier** follows the higher of its two ends and has a buried skirt, so it
+neither floats over a crest nor disappears into a hollow. The ground under the road no
+longer gets a sixteen-metre black band painted across the terrain.
+
+**Claymorphism.** Settings, and every menu behind it, is now clay: one fat pastel body
+per control, a soft shadow under it, a light inner edge top-left and a darker one
+bottom-right, and a press that sinks the lump instead of changing its colour. `clay.gd`
+holds the whole material. The section titles are clay chips and the settings live on a
+scrolling clay card.
+
+**Quality up, not just down.** Phones start at Medium and capable ones at High instead
+of at the bottom of the ladder, 3D render scale is 0.68/0.8/0.92/1.0 instead of
+0.55/0.72/0.88/1.0, the terrain keeps a detail layer even on Low, and the sky keeps its
+clouds on every preset. The dynamic-resolution governor and the four-second preset tuner
+still have the last word.
+
+**Long frames, again.** The world yields one terrain chunk per frame instead of every
+eight, and the road, decor and scenery setup are coroutines that yield between groups.
+A second of main-thread work in one frame is an ANR; a hundred ordinary frames are not.
+
 ## 1.4
 
 The build that actually starts.

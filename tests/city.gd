@@ -17,6 +17,15 @@ func _initialize() -> void:
 	root.add_child(m)
 
 func _process(_d: float) -> bool:
+	# The world is built across frames now: wait for it rather than guessing a frame
+	# number. The counter is a dead-man switch, not a budget — if the build threw an
+	# error the coroutine is gone and nothing will ever set this flag.
+	if not m.built:
+		if Engine.get_process_frames() > 3000:
+			push_error("the world never finished building")
+			quit(1)
+			return true
+		return false
 	f += 1
 	if f < 40: return false
 	if f > 40: return false
