@@ -27,7 +27,7 @@ const LAPS := 2
 const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 var data := {}
@@ -245,10 +245,17 @@ func load_save() -> void:
 	if not (d is Dictionary) and FileAccess.file_exists(SAVE_BAK):
 		d = read_json(SAVE_BAK)
 		if d is Dictionary: print("save.json was unreadable; recovered from save.bak")
+	var older: bool = false
 	if d is Dictionary:
+		older = int(num(d.get("version"), 0.0)) < SAVE_VERSION
 		# Only take known keys, so junk from an older or edited file is dropped
 		for key in data.keys():
 			if d.has(key): data[key] = d[key]
+	# A save from before this version has the quality preset pinned to whatever the old
+	# build decided, which on every phone was the bottom of the ladder. Re-deciding it
+	# once on upgrade is the difference between "the graphics are fixed" and "the game
+	# still looks like the old one, because it remembered".
+	if older: data.quality = -1
 	sanitize()
 
 # A save file can be truncated by the OS killing the app mid-write, so every write
