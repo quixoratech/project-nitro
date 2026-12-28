@@ -37,6 +37,22 @@ func run() -> void:
 	m.settings()
 	c.ok("settings screen built", m.ui.get_child_count() > 0)
 
+	# A settings screen you cannot leave is worse than no settings screen. The Back
+	# button used to live in the header grid with the clay card starting thirteen
+	# pixels below it, which buried it. It is now the last child, in the corner, on
+	# top of everything and inside the screen.
+	var back: Button = null
+	for n in m.ui.get_children():
+		if n is Button and n.text == "Back": back = n
+	c.ok("settings has a back button", back != null)
+	if back != null:
+		var vp: Vector2 = root.get_visible_rect().size
+		var r := Rect2(back.position, back.size)
+		c.ok("back is inside the screen", r.position.x >= 0.0 and r.position.y >= 0.0 and r.end.x <= vp.x and r.end.y <= vp.y)
+		c.ok("back is drawn on top", back.get_index() == m.ui.get_child_count() - 1)
+	c.ok("back knows there is somewhere to go", m.in_sub == true)
+	c.ok("the version is on the menu", m.VER != "")
+
 	# Every preset has to apply: each one indexes its own row of the tables in
 	# apply_quality, and an out-of-range index there would leave a blank screen.
 	for q in 4:

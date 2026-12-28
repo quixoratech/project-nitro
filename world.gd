@@ -168,19 +168,30 @@ func _ready() -> void:
 			var mi := terrain(cx, cz, RES if lite else 18, mid)
 			# Overlap the two detail levels and dither one out as the other fades in,
 			# so the swap at LOD_AT is not a visible pop.
-			mi.visibility_range_end = LOD_AT
+			mi.visibility_range_end = LOD_AT if not lite else 0.0
 			mi.visibility_range_end_margin = LOD_FADE
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			# Casting shadows is a second draw of the same terrain per cascade. The
+			# ground only casts a visible shadow right next to the car, so the far
+			# chunks do not do it at all.
+			if road_dist(mid) > 70.0:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			# Terrain far from the ring road can never be driven on, so it does not
 			# need a concave collision body: that is the expensive half of a chunk and
 			# on a 3 GB phone it was a hundred of them.
 			if safe or road_dist(mid) < (60.0 if lite else 95.0):
 				mi.create_trimesh_collision()
-			var far := terrain(cx, cz, 8, mid)
-			far.visibility_range_begin = LOD_AT - LOD_FADE
-			far.visibility_range_begin_margin = LOD_FADE
-			far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-			far.position.y -= 0.4
+			# The lite world skips the far mesh entirely: half the chunk objects and half
+			# the terrain memory, in exchange for full detail at distance, which is the
+			# trade a weak GPU wants. The near chunk above is told to stay visible for
+			# ever in that case, or there would be a hole at LOD_AT.
+			if not lite:
+				var far := terrain(cx, cz, 8, mid)
+				far.visibility_range_begin = LOD_AT - LOD_FADE
+				far.visibility_range_begin_margin = LOD_FADE
+				far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				far.position.y -= 0.4
+				far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			chunks.append(mi)
 			built += 1
 			# Yield every few chunks. Building the whole world in one frame blocked the
@@ -275,6 +286,7 @@ func scatter() -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.material_override = Look.stone() if r == 0 else Look.foliage()
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
 
 # The neon quarter used to be 80 identical 3.6 x 14 x 3.6 boxes painted with a
@@ -328,6 +340,9 @@ func city() -> void:
 			city_mat.set_shader_parameter("night", night)
 		mmi.material_override = city_mat
 		mmi.visibility_range_end = 700.0
+		# Buildings are 40 m and more from the road, outside the shadow distance on
+		# every preset, so drawing them into the shadow map is pure cost.
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
 	neon_signs(tops)
 
@@ -398,10 +413,23 @@ func grass() -> void:
 	mmi.visible = grass_want
 	add_child(mmi)
 
+# A box built in the given frame, merged into one surface. The tunnel used to be 56
+# separate MeshInstance3D nodes — 42 rock blocks and 14 lamps — which is 56 draw calls
+# every frame that a single merged mesh does once. The collision stays one box per
+# block, because the shape of a tunnel is exactly what a box is good at.
+func hull_at(st: SurfaceTool, xf: Transform3D, size: Vector3, c: Color) -> void:
+	var t := SurfaceTool.new()
+	t.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Look.hull(t, Vector3.ZERO, size, c)
+	st.append_from(t.commit(), 0, xf)
+
 func tunnel() -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
-	var rock := mat(Color(0.22, 0.18, 0.17))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lamps := SurfaceTool.new()
+	lamps.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for n in 14:
 		var a := 2.0 + n * 0.03
 		var p := track_point(a)
@@ -409,18 +437,17 @@ func tunnel() -> void:
 		for part in [[Vector3(-10, 3, 0), Vector3(1, 8, 7)], [Vector3(10, 3, 0), Vector3(1, 8, 7)], [Vector3(0, 7.5, 0), Vector3(21, 1, 7)]]:
 			var xf := Transform3D(basis, p + basis * part[0])
 			solid(body, xf, part[1])
-			var mi := MeshInstance3D.new()
-			mi.mesh = BoxMesh.new()
-			mi.mesh.size = part[1]
-			mi.material_override = rock
-			mi.transform = xf
-			add_child(mi)
-		var lamp := MeshInstance3D.new()
-		lamp.mesh = BoxMesh.new()
-		lamp.mesh.size = Vector3(1.5, 0.2, 0.6)
-		lamp.material_override = mat(Color(1.0, 0.7, 0.3), true)
-		lamp.position = p + Vector3.UP * 6.8
-		add_child(lamp)
+			hull_at(st, xf, part[1], Color(0.22, 0.18, 0.17) * (1.0 + 0.05 * float(n % 3)))
+		hull_at(lamps, Transform3D(basis, p + Vector3.UP * 6.8), Vector3(1.5, 0.2, 0.6), Color(1.0, 0.7, 0.3))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat(Color(0.22, 0.18, 0.17))
+	add_child(mi)
+	var lm := MeshInstance3D.new()
+	lm.mesh = lamps.commit()
+	lm.material_override = mat(Color(1.0, 0.7, 0.3), true)
+	lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(lm)
 
 # The edge of the map. A ring of jersey barriers follows the outside of the road at
 # a fixed distance, so it is always where the player can see it, and every segment is
