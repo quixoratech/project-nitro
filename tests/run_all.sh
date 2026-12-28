@@ -23,6 +23,8 @@ if command -v timeout >/dev/null 2>&1; then RUN="timeout 900"; fi
 fail=0
 passed=0
 failed=""
+# Numbers that describe what the game costs, collected from any test that prints them
+BUDGET=""
 OUT="$(mktemp)"
 
 for test in "$ROOT"/tests/*.gd; do
@@ -34,6 +36,8 @@ for test in "$ROOT"/tests/*.gd; do
 	$RUN "$GODOT" --headless --path "$ROOT" --script "res://tests/$name" >"$OUT" 2>&1
 	status=$?
 	cat "$OUT"
+	got="$(grep '^BUDGET ' "$OUT" | tr '\n' ';' | cut -c1-2500)"
+	if [ -n "$got" ]; then BUDGET="$BUDGET $got"; fi
 	# A script that fails to compile can exit 0, so check the output too
 	if [ "$status" -ne 0 ] || grep -qE 'SCRIPT ERROR|Parse Error' "$OUT"; then
 		fail=1
@@ -61,6 +65,8 @@ done
 
 rm -f "$OUT"
 
+# A job notice is readable from the checks API, which the raw log is not
+if [ -n "$BUDGET" ]; then echo "::notice title=cost budget::$(echo "$BUDGET" | cut -c1-6000)"; fi
 echo
 echo "$passed scripts passed; failed:$failed"
 if [ "$fail" -eq 0 ]; then

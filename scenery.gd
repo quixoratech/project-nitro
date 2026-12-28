@@ -1,19 +1,42 @@
 extends Node3D
 var world
 var blades := Node3D.new()
+# One unit cube for every block, one material per colour, and one instanced mesh per
+# material instead of one node of each per block. Twenty-five blocks were twenty-five
+# BoxMesh uploads, twenty-five StandardMaterial3Ds and twenty-five draw calls; the same
+# twenty-five boxes are now a handful of instanced draws of the same cube.
+var box := BoxMesh.new()
+var mats := {}
+var groups := {}
+var body := StaticBody3D.new()
+
+func material(c: Color, glow: bool) -> Material:
+	var key := "%s|%s" % [c.to_html(), glow]
+	if not mats.has(key): mats[key] = world.mat(c, glow)
+	return mats[key]
 
 func block(size: Vector3, xf: Transform3D, c: Color, solid := true, glow := false) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = BoxMesh.new()
-	mi.mesh.size = size
-	mi.material_override = world.mat(c, glow)
-	mi.transform = xf
-	mi.visibility_range_end = 230.0
-	add_child(mi)
-	if solid:
-		var body := StaticBody3D.new()
-		add_child(body)
-		world.solid(body, xf, size)
+	var key := "%s|%s" % [c.to_html(), glow]
+	if not groups.has(key):
+		groups[key] = []
+		material(c, glow)  # fills mats[key], which flush() draws the group with
+	groups[key].append(xf * Transform3D(Basis.from_scale(size), Vector3.ZERO))
+	if solid: world.solid(body, xf, size)
+
+# Called once at the end of setup: everything above only records what to draw.
+func flush() -> void:
+	add_child(body)
+	for key in groups:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = box
+		mm.instance_count = groups[key].size()
+		for i in mm.instance_count: mm.set_instance_transform(i, groups[key][i])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = mats[key]
+		mi.visibility_range_end = 230.0
+		add_child(mi)
 
 func frame(a: float, out: float) -> Transform3D:
 	var p: Vector3 = world.track_point(a)
@@ -39,13 +62,17 @@ func setup(w) -> void:
 	block(Vector3(1.6, 1.6, 1.6), mast.translated_local(Vector3(0, 30, 0)), Color(1, 0.1, 0.1), false, true)
 	var mill := frame(3.6, 26.0)
 	block(Vector3(4, 14, 4), mill.translated_local(Vector3(0, 7, 0)), Color(0.85, 0.8, 0.7))
+	flush()
 	blades.transform = mill.translated_local(Vector3(0, 13, 2.4))
 	add_child(blades)
+	var blade_mesh: BoxMesh = null
 	for k in 2:
 		var b := MeshInstance3D.new()
-		b.mesh = BoxMesh.new()
-		b.mesh.size = Vector3(14, 1.1, 0.2)
-		b.material_override = world.mat(Color(0.95, 0.95, 0.9))
+		if blade_mesh == null:
+			blade_mesh = BoxMesh.new()
+			blade_mesh.size = Vector3(14, 1.1, 0.2)
+		b.mesh = blade_mesh
+		b.material_override = material(Color(0.95, 0.95, 0.9), false)
 		b.rotation.z = k * PI / 2
 		blades.add_child(b)
 

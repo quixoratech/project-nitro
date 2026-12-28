@@ -45,12 +45,31 @@ void fragment() { ALBEDO = vec3(0.6, 0.05, 0.03); ROUGHNESS = 0.9; BACKLIGHT = v
 	pole.top_radius = 0.08
 	pole.bottom_radius = 0.1
 	pole.height = 6.0
+	# Eight poles and eight flags as two instanced meshes instead of sixteen separate
+	# MeshInstance3Ds. Same geometry, same cloth shader animating the same vertices,
+	# fourteen fewer draw calls on every device.
+	var poles := MultiMesh.new()
+	poles.transform_format = MultiMesh.TRANSFORM_3D
+	poles.mesh = pole
+	poles.instance_count = 8
+	var flags := MultiMesh.new()
+	flags.transform_format = MultiMesh.TRANSFORM_3D
+	flags.mesh = flag
+	flags.instance_count = 8
 	for n in 8:
 		var a := 0.08 + n * TAU / 8.0
 		var p: Vector3 = world.track_point(a) + Vector3(cos(a), 0, sin(a)) * 10.5
 		p.y = world.height(p.x, p.z)
-		put(pole, Look.std(Color(0.8, 0.82, 0.85), 1.0, 0.25), p + Vector3.UP * 3.0)
-		put(flag, cloth, p + Vector3(1.25, 5.3, 0))
+		poles.set_instance_transform(n, Transform3D(Basis(), p + Vector3.UP * 3.0))
+		flags.set_instance_transform(n, Transform3D(Basis(), p + Vector3(1.25, 5.3, 0)))
+	var pole_mi := MultiMeshInstance3D.new()
+	pole_mi.multimesh = poles
+	pole_mi.material_override = Look.std(Color(0.8, 0.82, 0.85), 1.0, 0.25)
+	add_child(pole_mi)
+	var flag_mi := MultiMeshInstance3D.new()
+	flag_mi.multimesh = flags
+	flag_mi.material_override = cloth
+	add_child(flag_mi)
 	await get_tree().process_frame
 	for x in [-11.5, 11.5]: fire(world.track_point(0.0) + Vector3(x, 0, 0))
 

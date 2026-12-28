@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.8
+
+An optimisation release: the same world, the same effects, less work per frame and
+much less memory. Nothing was removed to get it.
+
+**The HUD and the minimap were rebuilt 60 times a second.** Four Label rebuilds, a
+speedometer, a nitro bar and a minimap whose entire outline — 134 points of
+trigonometry — was regenerated from the terrain function on every physics tick. They
+now run at 20 Hz, and the minimap's outline is built once per map; only the markers
+move. Digit reads are unaffected: the strings only change when the numbers do.
+
+**The shadow atlas is quarter size on a phone.** Godot's default directional shadow
+atlas is 4096 x 4096 — a 67 MB texture, the largest single allocation in the game, on a
+device with 2 GB of memory in total. Phones at the two low presets now get 2048 and
+1024; a phone that can hold the top presets keeps the full atlas.
+
+**Four cars were four copies of the same materials and meshes.** Every car built its
+own paint material, headlamp material, beam material, beam cone, tyre, rim, glow sprite
+and contact shadow, and rebuilt them every race. They are the same pixels on all four
+cars, so they are now built once and shared.
+
+**The scenery, the flags and the road furniture are instanced.** Twenty-five blocks
+were twenty-five cube uploads, twenty-five materials and twenty-five draw calls; eight
+poles and eight flags were sixteen separate meshes. Both are now a handful of instanced
+draws of a shared mesh.
+
+**Per-frame work that did nothing.** The wet-road material was re-swapped and three of
+its uniforms re-set on every frame; the motion blur pushed an unchanged uniform on every
+frame; the four cars re-derived the position of the pond with trigonometry on every
+frame; and the water mirror was poked even when it was switched off. All four now happen
+only when something actually changes.
+
 ## 1.7
 
 The build where the ground is there and the phone gets to keep its frame rate.

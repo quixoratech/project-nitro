@@ -43,3 +43,20 @@ both.
 The rest is not verified. Nobody has looked at this build: the new rocks, the moved
 boulder ring and the water mirror being gone on a phone have not been seen rendered, on
 a device or here, and the adaptive tuner has never run against a real frame rate.
+## Version 1.8 (optimisation)
+`tests/budget.gd` is new. It walks the scene at Low, Medium and Ultra and prints what
+the game costs; `tests/run_all.sh` collects those lines into the job notice, so they are
+readable from the checks API. Before and after, same runner and same instrument:
+
+- draw items 507 -> 382, distinct meshes 466 -> 329, materials 223 -> 59, nodes
+  1415 -> 1219, physics bodies 210 -> 139, script time per physics frame 1.01 -> 0.87 ms.
+- Collision shapes are unchanged at 598, and the instanced object count went up by 32
+  because blocks and flags became instances: that is the same world drawn with less
+  per-object cost, not a smaller one.
+
+Not verified: no phone, no GPU, and the headless harness reports zero draw calls because
+the dummy renderer draws nothing — the "draw item" column is a count of visible geometry
+in the tree, which is a lower bound on submissions per pass, not a measurement of them.
+The 4096 -> 2048 shadow atlas change is arithmetic on the texture size; the headless run
+takes the desktop path, so it does not appear in the memory figure above. Whether any of
+this is enough on a 2 GB phone is unknown until it is installed on one.
