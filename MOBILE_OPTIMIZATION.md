@@ -126,3 +126,60 @@ the terrain is put back on the road.
 **Nothing here is measured.** There is no phone in this build environment. The table
 above describes what the code does, not what a device achieves; the only frame rate that
 means anything is the one on the phone in your hand, in the corner of the screen.
+
+## 1.8: the same world, less of it paid for twice
+
+Nothing in this section removes a feature. It removes work: duplicate resources, work
+repeated on a timer that nothing needed, and one very large texture.
+
+**Measured, not claimed.** `tests/budget.gd` walks the live scene and prints what the
+game costs; the CI job publishes it as a build notice. Same instrument, same runner,
+1.7 against 1.8:
+
+| | 1.7 | 1.8 |
+| --- | --- | --- |
+| Draw items in the tree | 507 | 382 |
+| Distinct meshes | 466 | 329 |
+| Distinct materials | 223 | 59 |
+| Scene nodes | 1415 | 1219 |
+| Physics bodies | 210 | 139 |
+| Collision shapes | 598 | 598 |
+| Instanced objects (unchanged look) | 3082 | 3114 |
+| Script time per physics frame | 1.01 ms | 0.87 ms |
+
+Draw items are what the renderer has to submit once per pass, so 507 -> 382 is a quarter
+of the submission cost, and 223 -> 59 materials is most of the state changes between
+draws. Both are paid twice on any preset with shadows, because the shadow pass draws the
+same geometry again.
+
+**The shadow atlas was 67 MB.** Godot's directional shadow atlas defaults to
+4096 x 4096, four bytes a pixel, which is the largest single allocation this game makes
+and more memory than everything else in it put together. It is now 2048 on a phone at
+Medium (16.8 MB), 1024 at Low (4.2 MB) and the full 4096 only at High and Ultra, which
+are the presets a device with memory to spare has to hold anyway. A quarter of the
+linear resolution is a slightly softer penumbra on a six-inch screen; it is not a
+missing effect. This number is arithmetic, not a measurement: the headless harness runs
+the desktop path, so the saving does not show in the table above.
+
+**What was duplicated.**
+- Four cars each built their own paint material, headlamp material, beam cone, tyre,
+  rim, glow sprite and contact shadow, and rebuilt all of it every race. Those are the
+  same pixels on all four cars: now built once for the class.
+- Twenty-five scenery blocks were twenty-five cube uploads, twenty-five materials and
+  twenty-five physics bodies. Now one cube, one material per colour, one body, and one
+  instanced draw per material.
+- Eight flag poles and eight flags were sixteen meshes. Now two instanced draws.
+- One material per colour for road markings and particles instead of one per call.
+
+**What was repeated.** The HUD and the minimap rebuilt on every physics tick (four
+Label re-shapes, a speedometer, a nitro bar, and a minimap outline regenerated from the
+terrain function: 134 points of trigonometry). They now run at 20 Hz and the minimap
+outline is cached per map. The wet-road material was re-swapped and its uniforms re-set
+every frame, the motion blur pushed an unchanged uniform every frame, the pond position
+was recomputed four times a frame, and the water mirror was poked even while off. All
+four now happen when something changes.
+
+**Still not a frame rate.** No phone was involved. The numbers above are object counts
+and engine-reported script time from a headless CI runner, and they say what the game
+asks the device to do, not what the device achieves. The only frame rate that means
+anything is the one in the corner of the screen on the phone in your hand.

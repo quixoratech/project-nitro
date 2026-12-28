@@ -78,6 +78,7 @@ Screenshots go to `user://shots/`.
 | `roads.gd` | both cross-country roads driven end to end, world map |
 | `perf.gd` | draw calls and triangles at the start line on Low |
 | `stress.gd` | all modes, presets, weathers, garage, water, impacts, safe mode |
+| `budget.gd` | draw items, distinct meshes and materials, nodes, bodies and shapes at Low, Medium and Ultra, plus engine-reported script time; fails if any of those grow past the measured budget |
 | `ground.gd` | a ray dropped across the built map finds ground where the terrain function says it is, a car settles at nine mid-map points without falling through, and no boulder sits inside 18 m of the road |
 | `nitro.gd` | the boost moves the car on its own with the throttle released |
 | `hud.gd` | every on-screen pad is inside the viewport at three screen shapes |

@@ -14,7 +14,6 @@ const UserData := preload("res://tests/_userdata.gd")
 # a job notice, which is readable from the checks API where the raw log is not.
 var m
 var f := 0
-var hard := {}
 var soft := {}
 
 func _initialize() -> void:
@@ -27,7 +26,7 @@ func line(tag: String) -> void:
 
 # Distinct resources and draw items, walked from the live tree. MultiMesh is counted
 # as one draw item with N instances, because that is what it costs.
-func resources(tag: String) -> void:
+func resources(tag: String) -> Dictionary:
 	var meshes := {}
 	var mats := {}
 	var inst := 0
@@ -53,11 +52,30 @@ func resources(tag: String) -> void:
 		if n is CollisionShape3D: shapes += 1
 		if n is StaticBody3D or n is RigidBody3D or n is VehicleBody3D: bodies += 1
 	print("BUDGET %s items=%d meshes=%d materials=%d instanced=%d shapes=%d bodies=%d" % [tag, items, meshes.size(), mats.size(), inst, shapes, bodies])
+	return {"items": items, "meshes": meshes.size(), "materials": mats.size(), "shapes": shapes, "bodies": bodies}
 
 func sample(tag: String) -> void:
 	line(tag)
-	resources(tag)
-	hard[tag] = [int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.MEMORY_STATIC))]
+	var r := resources(tag)
+	r["nodes"] = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	soft[tag] = r
+
+# Regression guards, not phone budgets. These are the numbers the tree cost when the
+# 1.8 optimisation pass was measured — 1219 nodes, 382 draw items, 329 meshes, 59
+# materials, 139 bodies, 598 shapes — with roughly ten per cent of headroom, so
+# ordinary feature work fits and a change that doubles the cost of the world fails
+# here instead of on a phone.
+const CAP := {"nodes": 1300, "items": 430, "meshes": 360, "materials": 80, "bodies": 160, "shapes": 620}
+
+func check() -> int:
+	var bad := 0
+	for tag in soft:
+		for k in CAP:
+			var got: int = int(soft[tag].get(k, 0))
+			if got > int(CAP[k]):
+				bad += 1
+				print("FAIL %s %s is %d, budget is %d" % [tag, k, got, CAP[k]])
+	return bad
 
 func _physics_process(_d: float) -> bool:
 	if not m.built:
@@ -94,6 +112,8 @@ func _physics_process(_d: float) -> bool:
 		sample("ultra_uncapped")
 		print("BUDGET script physics_ms=%.2f process_ms=%.2f" % [float(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0, float(Performance.get_monitor(Performance.TIME_PROCESS)) * 1000.0])
 		Input.action_release("gas")
-		quit(0)
+		var bad := check()
+		print("BUDGET done, %d over budget" % bad)
+		quit(1 if bad > 0 else 0)
 		return true
 	return false
