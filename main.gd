@@ -172,10 +172,10 @@ func _ready() -> void:
 	world = World.new()
 	world.map_id = int(data.map)
 	world.safe = safe
-	# World density follows the preset the player chose, not the fact that the device is
-	# a phone: Low and Medium build the lite world, High and Ultra build all of it. Safe
-	# mode is always lite.
-	world.lite = safe or int(data.quality) < 2
+	# World density follows the preset, and the preset starts at Medium on every device,
+	# so the lite world is now what a *low* preset means rather than what every default
+	# install gets. A phone with little RAM keeps the lite world until High.
+	world.lite = safe or int(data.quality) < (2 if weak else 1)
 	add_child(world)
 	# The world builds itself across frames, one chunk at a time. Everything below —
 	# the camera, the effects, the cars, the menu — reads the world, so this waits for
