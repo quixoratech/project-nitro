@@ -76,6 +76,10 @@ var far_mat: ShaderMaterial
 # Set by main.gd before this node enters the tree: a phone gets fewer obstacles,
 # fewer collision bodies and less grass so both startup and the frame budget fit.
 var lite := false
+# Set when the whole world has actually been built. main.gd waits on it: the build is
+# a coroutine, so returning from add_child() means "the first chunk is started", not
+# "the world is there".
+var built := false
 var chunks: Array[MeshInstance3D] = []
 
 func theme(i: int) -> Dictionary: return MAPS[clampi(i, 0, MAPS.size() - 1)]
@@ -204,8 +208,10 @@ func _ready() -> void:
 	# first draw is staggered: everything starts hidden, and a few objects are shown per
 	# frame until it is all visible again. Nobody sees it — this happens behind the menu.
 	# A headless runner has no shaders to compile, so the stagger would only cost frames
+	if DisplayServer.get_name() == "headless":
+		built = true
+		return
 	var parts: Array = []
-	if DisplayServer.get_name() == "headless": return
 	for c in get_children():
 		if c is GeometryInstance3D: parts.append(c)
 	for c in parts: c.visible = false
@@ -215,6 +221,7 @@ func _ready() -> void:
 		c.visible = true
 		shown += 1
 		if shown % 5 == 0: await get_tree().process_frame
+	built = true
 
 func terrain(cx: int, cz: int, res: int, mid: Vector3) -> MeshInstance3D:
 	var st := SurfaceTool.new()
@@ -280,7 +287,9 @@ func city() -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
 	var pal := [Color(0.52, 0.54, 0.6), Color(0.63, 0.59, 0.52), Color(0.44, 0.48, 0.56), Color(0.7, 0.66, 0.6), Color(0.47, 0.5, 0.54)]
-	var per := maxi(3, int(trees_per))
+	# Buildings are not trees: this used to borrow the tree count, so the lite world cut
+	# the neon quarter by a third as a side effect of scattering fewer bushes.
+	var per: int = 8 if not lite else 6
 	var tops: Array[Transform3D] = []
 	for v in 7:
 		var mesh: ArrayMesh = Look.building(v)

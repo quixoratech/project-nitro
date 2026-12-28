@@ -173,6 +173,14 @@ func _ready() -> void:
 	# mode is always lite.
 	world.lite = safe or int(data.quality) < 2
 	add_child(world)
+	# The world builds itself across frames, one chunk at a time. Everything below —
+	# the camera, the effects, the cars, the menu — reads the world, so this waits for
+	# it to exist instead of racing it. The guard means a build that dies cannot hang
+	# the launch on a black screen for ever.
+	var waited := 0
+	while not world.built and waited < 1200:
+		waited += 1
+		await get_tree().process_frame
 	# The wet road lives on layer 3 so the road mirror cannot draw it (see extras.gd)
 	cam.cull_mask = 1 | 4
 	cam.position = Vector3(190, 25, -40)
