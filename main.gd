@@ -28,7 +28,7 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
-const VER := "1.7"
+const VER := "1.8"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 var data := {}
@@ -80,6 +80,17 @@ var tune_fps := 0.0
 var tune_frames := 0
 var scale_ceiling := 1.0
 var res_up := 0.0
+# The HUD and the minimap are rebuilt 20 times a second instead of on every physics
+# tick. Digits a player reads do not animate at 60, and four Label rebuilds plus a
+# redrawn minimap every tick is main-thread text shaping and canvas work that a cheap
+# phone pays for and nobody can see.
+var hud_t := 0.0
+const HUD_STEP := 0.05
+var wet_on := 0
+var wet_strength := -1.0
+var blur_drawn := -1.0
+var water_at := Vector3.ZERO
+var mirror_on := false
 var sun := DirectionalLight3D.new()
 var fill := DirectionalLight3D.new()
 var env := Environment.new()
@@ -184,6 +195,9 @@ func _ready() -> void:
 	while not world.built and waited < 1200:
 		waited += 1
 		await get_tree().process_frame
+	# The pond is at a fixed angle on the ring, so the four cars asking where it is
+	# every physics frame was four calls of trigonometry for one constant.
+	water_at = world.track_point(Extras.WATER_A)
 	# The wet road lives on layer 3 so the road mirror cannot draw it (see extras.gd)
 	cam.cull_mask = 1 | 4
 	cam.position = Vector3(190, 25, -40)
@@ -458,6 +472,12 @@ func apply_quality() -> void:
 	if mobile:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if q >= 1 else DirectionalLight3D.SHADOW_ORTHOGONAL
 		sun.directional_shadow_max_distance = [40.0, 55.0, 75.0, 90.0][q]
+		# The shadow atlas is one texture. At Godot's desktop default of 4096 x 4096 it
+		# is 67 MB — most of what this game keeps resident — plus the bandwidth to fill
+		# it every frame, on a device with 2 GB of memory in total. A phone at the two
+		# low presets gets a quarter of that, and the top two, which only a device with
+		# room to spare can hold, keep the full atlas.
+		RenderingServer.directional_shadow_atlas_set_size(4096 if q >= 2 else (2048 if q >= 1 else 1024), false)
 	# Two shader switches that exist only for the bottom preset
 	# Both of these are one extra texture sample in a fragment shader, and both of them
 	# are the difference between a landscape and a painted carpet. They are on at every
@@ -1194,14 +1214,26 @@ func _physics_process(dt: float) -> void:
 			if mode == 6: remaining += 25.0
 			success = leg == targets.size()
 			leg = mini(leg, targets.size() - 1)
-	var status := "%.1f s   %d FPS" % [maxf(time, 0.0), fps] if data.fps_show else "%.1f s" % maxf(time, 0.0)
+	hud_t += dt
+	var hud_now := hud_t >= HUD_STEP
+	if hud_now: hud_t = 0.0
 	big.text = str(ceili(-time)) if time < 0.0 else ("GO" if time < 1.0 else "")
-	if is_instance_valid(player) and not player.engine:
-		big.text = "START THE ENGINE" if player.crank <= 0.0 else "IGNITION"
-	# The nitro pad fades out as the bottle empties: the button was "not working"
-	# because nothing on screen said the bottle was dry.
-	if is_instance_valid(pad_nitro):
-		pad_nitro.modulate = Color(1, 1, 1, 0.35 + 0.65 * clampf(player.nitro, 0.0, 1.0))
+	if hud_now:
+		var status := "%.1f s   %d FPS" % [maxf(time, 0.0), fps] if data.fps_show else "%.1f s" % maxf(time, 0.0)
+		var goal := "Lap %d/%d   position %d/%d" % [lap, LAPS, place, cars.size()]
+		if mode == 2: goal = "Drift score %d   time left %d" % [score, maxi(0, 90 - int(maxf(time, 0.0)))]
+		if mode == 3: goal = "Orbs %d/20   landmarks %d/4" % [data.orbs.size(), data.found.size()]
+		if mode == 4: goal = "Checkpoints %d   time left %d" % [player.passed, ceili(remaining)]
+		if mode >= 5: goal = "%s %d/%d   time left %d" % ["Flag" if mode == 5 else "Parcel stop", leg, targets.size(), ceili(remaining)]
+		if is_instance_valid(big_speed): big_speed.text = "%d" % int(kmh)
+		if is_instance_valid(gear_tag): gear_tag.text = "gear N" if absf(v_signed) < 1.0 else "gear %d" % gear
+		info.text = "%d km/h   gear %d   %d rpm\n%s\n%s" % [kmh, gear, rpm, goal, status + "   car %d%%" % player.health]
+		bar.value = player.nitro
+		# The nitro pad fades out as the bottle empties: the button was "not working"
+		# because nothing on screen said the bottle was dry.
+		if is_instance_valid(pad_nitro):
+			pad_nitro.modulate = Color(1, 1, 1, 0.35 + 0.65 * clampf(player.nitro, 0.0, 1.0))
+		map.queue_redraw()
 	var tick := ceili(-time) if time < 0.0 else 0
 	if time < 1.0 and tick + 1 != beep_at:
 		beep_at = tick + 1
@@ -1263,16 +1295,6 @@ func _physics_process(dt: float) -> void:
 				vps.scaling_3d_scale = minf(scale_ceiling, vps.scaling_3d_scale + 0.05)
 		else:
 			res_up = 0.0
-	var goal := "Lap %d/%d   position %d/%d" % [lap, LAPS, place, cars.size()]
-	if mode == 2: goal = "Drift score %d   time left %d" % [score, maxi(0, 90 - int(maxf(time, 0.0)))]
-	if mode == 3: goal = "Orbs %d/20   landmarks %d/4" % [data.orbs.size(), data.found.size()]
-	if mode == 4: goal = "Checkpoints %d   time left %d" % [player.passed, ceili(remaining)]
-	if mode >= 5: goal = "%s %d/%d   time left %d" % ["Flag" if mode == 5 else "Parcel stop", leg, targets.size(), ceili(remaining)]
-	if is_instance_valid(big_speed): big_speed.text = "%d" % int(kmh)
-	if is_instance_valid(gear_tag): gear_tag.text = "gear N" if absf(v_signed) < 1.0 else "gear %d" % gear
-	info.text = "%d km/h   gear %d   %d rpm\n%s\n%s" % [kmh, gear, rpm, goal, status + "   car %d%%" % player.health]
-	bar.value = player.nitro
-	map.queue_redraw()
 	sound.loop("engine", player.engine, 0.7 + rpm / 4000.0 + gear * 0.08)
 	if (mode < 2 and player.passed >= LAPS * CPS) or (mode == 2 and time > 90.0) or (mode == 4 and (remaining <= 0.0 or player.passed >= LAPS * CPS)) or (mode >= 5 and (success or remaining <= 0.0)): finish(place, success)
 
@@ -1310,7 +1332,9 @@ func _notification(what: int) -> void:
 # the wet look, so it is the first thing to give up.
 func update_wet() -> void:
 	if not is_instance_valid(player) or not racing:
-		extras.wet(false, null, 0.0, 0.0)
+		if wet_on != -1:
+			wet_on = -1
+			extras.wet(false, null, 0.0, 0.0)
 		road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	var want: float = 1.0 if data.weather == 1 else (0.5 if data.weather == 2 else 0.15)
@@ -1318,7 +1342,14 @@ func update_wet() -> void:
 	# Never on a phone: it is a second render of the scene, and it is the one effect
 	# that can reset a mobile driver. Wet paint and puddles stay.
 	var mirrored: bool = q >= 2 and want > 0.25 and not mobile
-	extras.wet(want > 0.2, road_mirror.get_texture(), want, [0.0, 0.3, 0.5, 0.7][q])
+	# Swapping a material and setting three uniforms every single frame is work for
+	# nothing: the road only changes when the weather or the preset does.
+	var key: int = (1 if want > 0.2 else 0) * 8 + q
+	var strength: float = [0.0, 0.3, 0.5, 0.7][q]
+	if key != wet_on or strength != wet_strength:
+		wet_on = key
+		wet_strength = strength
+		extras.wet(want > 0.2, road_mirror.get_texture(), want, strength)
 	if not mirrored:
 		road_mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
@@ -1339,15 +1370,21 @@ func update_blur() -> void:
 	if blur_rect == null: return
 	# Below a couple of percent the pass cannot be seen, so do not pay for it
 	blur_rect.visible = not safe and int(data.quality) >= 1 and blur_amount > 0.02
-	if not blur_rect.visible: return
+	if not blur_rect.visible:
+		blur_drawn = -1.0
+		return
 	blur_rect.size = get_viewport().get_visible_rect().size
+	# The uniform was pushed on every frame, including the frames where the value had
+	# not moved by enough to change a pixel.
+	if absf(blur_amount - blur_drawn) < 0.002: return
+	blur_drawn = blur_amount
 	var m: ShaderMaterial = blur_rect.material
 	m.set_shader_parameter("strength", blur_amount)
 
 func feel(dt: float) -> void:
 	for c in cars:
 		c.wet = 0.8 if data.weather == 1 else 1.0
-		var wet_spot: bool = c.position.distance_to(world.track_point(Extras.WATER_A)) < 9.0
+		var wet_spot: bool = c.position.distance_to(water_at) < 9.0
 		if wet_spot: c.apply_central_force(-c.linear_velocity * c.mass * 0.35)
 		if c == player:
 			extras.splash.position = c.position
@@ -1461,8 +1498,13 @@ func _process(dt: float) -> void:
 		cam.look_at(focus)
 	cam.fov = fov
 	# A mirrored camera is a second render of the scene every frame. It is the one thing
-	# that made the pond areas drop to single-digit frames, so it is desktop only.
-	if not safe: decor.reflect(cam, int(data.quality) >= 2 and racing and not mobile)
+	# that made the pond areas drop to single-digit frames, so it is desktop only — and
+	# when it is off, this does not call into the decor at all. It used to re-set the
+	# disabled viewport mode and an unused shader uniform on every frame of every race.
+	var want_mirror: bool = not safe and int(data.quality) >= 2 and racing and not mobile
+	if want_mirror or want_mirror != mirror_on:
+		mirror_on = want_mirror
+		decor.reflect(cam, want_mirror)
 	extras.rain.position = cam.position + Vector3.UP * 9.0
 	update_wet()
 	update_blur()

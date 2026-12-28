@@ -48,6 +48,20 @@ static func shared_mat(c: Color, metal := 0.0, rough := 0.9) -> StandardMaterial
 	if not shared_mats.has(key): shared_mats[key] = Look.std(c, metal, rough)
 	return shared_mats[key]
 
+# Everything a car draws that is not the body shape itself is identical on all four
+# cars: the paint material, the headlamps, the beams, the tyre, the rim, the contact
+# shadow. They were being rebuilt per car — four times the uploads and four times the
+# material resources for the same pixels — and rebuilt again on every race. One cache
+# for the whole class fixes both.
+static var shared_parts := {}
+
+static func part(key: String, make: Callable) -> Variant:
+	if not shared_parts.has(key): shared_parts[key] = make.call()
+	return shared_parts[key]
+
+static func body() -> Material: return part("body", func(): return Look.car_body())
+static func beam_mat() -> Material: return part("beam", func(): return Look.beam())
+
 func add_mesh(mesh: Mesh, m: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -236,26 +250,29 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	pipe.top_radius = 0.055
 	pipe.bottom_radius = 0.055
 	pipe.height = 0.22
-	var exhaust := add_mesh(pipe, Look.car_body())
+	var exhaust := add_mesh(pipe, body())
 	exhaust.position = Vector3(-hw * 0.45, 0.30, -half - 0.06)
 	exhaust.rotation_degrees = Vector3(90, 0, 0)
 	for x in [-1.0, 1.0]:
 		Look.hull(lamps_f, Vector3(x * hw * 0.62, belt - 0.16, -half * 0.985), Vector3(0.34, 0.13, 0.06), Color(1.0, 0.95, 0.78))
 		Look.hull(lamps_r, Vector3(x * hw * 0.62, belt - 0.14, half * 0.985), Vector3(0.36, 0.12, 0.06), Color(1.0, 0.05, 0.02))
-	var shell_mi := add_mesh(shell.commit(), Look.car_body())
+	var shell_mi := add_mesh(shell.commit(), body())
 	shell_mi.name = "shell"
-	for pair in [[lamps_f, "lamps_f"], [lamps_r, "lamps_r"]]:
-		var mi := add_mesh(pair[0].commit(), Look.car_lamp())
-		mi.name = pair[1]
-		if pair[1] == "lamps_r": rear_lamp = mi
+	# The front lamps never change, so all four cars share one material. The rear ones
+	# are lit per car when that car brakes, so each keeps its own.
+	add_mesh(lamps_f.commit(), part("lamps_f", func(): return Look.car_lamp())).name = "lamps_f"
+	rear_lamp = add_mesh(lamps_r.commit(), Look.car_lamp())
+	rear_lamp.name = "lamps_r"
 	# Wheels: one tyre, one rim mesh, both shared across all four
-	var tyre := TorusMesh.new()
 	var rim_r: float = 0.42
-	tyre.inner_radius = rim_r * 0.62
-	tyre.outer_radius = rim_r
-	tyre.rings = 18
-	tyre.ring_segments = 10
-	var rim_mesh := rim(rim_r)
+	var tyre: TorusMesh = part("tyre", func():
+		var t := TorusMesh.new()
+		t.inner_radius = rim_r * 0.62
+		t.outer_radius = rim_r
+		t.rings = 18
+		t.ring_segments = 10
+		return t)
+	var rim_mesh: Mesh = part("rim", func(): return rim(rim_r))
 	for p2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 		var wh := VehicleWheel3D.new()
 		wh.position = Vector3(p2.x * s.x * 0.52, 0.2, p2.y * s.z * 0.33)
@@ -276,49 +293,60 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 		wh.add_child(t)
 		var r := MeshInstance3D.new()
 		r.mesh = rim_mesh
-		r.material_override = Look.car_body()
+		r.material_override = body()
 		wh.add_child(r)
 		add_child(wh)
 		wheels.append(wh)
 	# A glow sprite on each lamp: at night it is what makes the headlight read as
 	# switched on rather than as a white box, and it costs one quad per lamp.
-	for x in [-1.0, 1.0]:
+	var glow_quad: QuadMesh = part("glow_quad", func():
 		var q := QuadMesh.new()
 		q.size = Vector2(1.5, 1.5)
-		var glow := Look.soft(Color(1.0, 0.96, 0.82, 0.55), true)
-		glow.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		var gm := add_mesh(q, glow)
+		return q)
+	var glow: Material = part("glow", func():
+		var g := Look.soft(Color(1.0, 0.96, 0.82, 0.55), true)
+		g.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		return g)
+	for x in [-1.0, 1.0]:
+		var gm := add_mesh(glow_quad, glow)
 		gm.position = Vector3(x * hw * 0.62, belt - 0.16, -half - 0.12)
 		gm.visible = false
 		glow_sprites.append(gm)
-	var blot := PlaneMesh.new()
-	blot.size = Vector2(s.x * 1.7, s.z * 1.35)
-	add_mesh(blot, Look.soft(Color(0, 0, 0, 0.85))).position.y = -0.12
+	var size_key := "%.2f x %.2f" % [s.x, s.z]
+	var blot: PlaneMesh = part("blot|" + size_key, func():
+		var b := PlaneMesh.new()
+		b.size = Vector2(s.x * 1.7, s.z * 1.35)
+		return b)
+	add_mesh(blot, part("blot_mat", func(): return Look.soft(Color(0, 0, 0, 0.85)))).position.y = -0.12
 	# Headlight beams: two cones of additive fog, narrow at the lamp, wide ahead.
 	# They live on the car so they always point where the lamps point.
-	var cone := CylinderMesh.new()
-	cone.top_radius = 2.3
-	cone.bottom_radius = 0.14
-	cone.height = 15.0
-	cone.radial_segments = 10
-	cone.rings = 1
-	cone.cap_top = false
-	cone.cap_bottom = false
+	var cone: CylinderMesh = part("beam_cone", func():
+		var c := CylinderMesh.new()
+		c.top_radius = 2.3
+		c.bottom_radius = 0.14
+		c.height = 15.0
+		c.radial_segments = 10
+		c.rings = 1
+		c.cap_top = false
+		c.cap_bottom = false
+		return c)
 	for x in [-1.0, 1.0]:
 		var b := MeshInstance3D.new()
 		b.mesh = cone
-		b.material_override = Look.beam()
+		b.material_override = beam_mat()
 		b.position = Vector3(x * hw * 0.62, belt - 0.16, -half - 7.6)
 		b.rotation = Vector3(-PI / 2.0, 0, 0)
 		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		b.visible = false
 		add_child(b)
 		beams.append(b)
-	var puff := QuadMesh.new()
-	puff.size = Vector2(1.3, 1.3)
-	var smoke := Look.soft(Color(0.6, 0.55, 0.5, 0.45))
-	smoke.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	puff.material = smoke
+	var puff: QuadMesh = part("puff", func():
+		var q := QuadMesh.new()
+		q.size = Vector2(1.3, 1.3)
+		var smoke := Look.soft(Color(0.6, 0.55, 0.5, 0.45))
+		smoke.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		q.material = smoke
+		return q)
 	dust.mesh = puff
 	dust.amount = 12
 	dust.local_coords = false

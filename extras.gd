@@ -11,12 +11,21 @@ var road_mesh: MeshInstance3D
 var mirror_tex: Texture2D
 var orbs: Array[MeshInstance3D] = []
 
+var flats := {}
+
 func flat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	if c.a < 1.0: m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	return m
+	# Nine road markings, three particle systems and twenty orbs were asking for
+	# unshaded materials in the same handful of colours, and each call built a new
+	# one. The callers only ever set cull_mode on them, and always to the same value,
+	# so one material per colour is enough.
+	var key := c.to_html()
+	if not flats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		if c.a < 1.0: m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		flats[key] = m
+	return flats[key]
 
 func mesh(shape: Mesh, m: Material, pos := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
