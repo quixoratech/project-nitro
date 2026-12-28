@@ -38,13 +38,14 @@ mirroring into the water only, and only on High.
 
 | Feature | Low | Medium | High | Ultra |
 | --- | --- | --- | --- | --- |
-| 3D render scale | 0.55 (drops to 0.42, recovers to 0.55) | 0.72 | 0.88 | 1.0 |
+| 3D render scale | 0.68 (drops to 0.42, recovers to 0.68) | 0.8 | 0.92 | 1.0 |
 | Draw distance | 180 m | 300 m | 460 m | 620 m |
 | Shadows | off | 2 splits, 65 m | 4 splits, 100 m | 4 splits, 150 m |
-| Terrain second detail layer | off | on | on | on |
-| Sky second cloud layer + halo | off | on | on | on |
+| Terrain second detail layer | half | on | on | on |
+| Sky second cloud layer + halo | half | on | on | on |
 | Headlight beams | off | on | on | on |
 | Grass | off | on | on | on |
+| World density (trees, lamps, city radius, collision radius) | lite | lite | full | full |
 | Reflection probe | off | off | on | on |
 | Road mirror (wet) | off | off | on (non-mobile) | on |
 | Motion blur | off | on | on | on |
@@ -54,3 +55,36 @@ The frame-rate governor starts at whichever preset was saved, drops the 3D scale
 0.05 after three seconds under 26 fps, and gives it back after two and a half seconds
 above 48. It never changes the preset during a race: the preset is tuned once, four
 seconds in, and then saved.
+
+## 1.5: what actually changed about the cost
+
+**The world is built one chunk per frame.** It used to yield every eight chunks, and a
+chunk is a 12×12 terrain grid plus a far copy plus a concave collision body. Eight of
+those in one frame is a second of main-thread work on a phone, and a second of
+main-thread work is what Android answers with "System UI isn't responding" — the phone
+looked like it had switched itself off. One chunk per frame costs a few more frames of
+loading and removes the long frame entirely.
+
+**The road and the decor are built across frames too.** Eleven ribbons of 360 quads,
+then the water, flags and fountains: `extras.setup()`, `decor.setup()` and the scenery
+between them are now coroutines that yield between groups.
+
+**A phone is no longer assumed to be weak.** `weak` used to be "is the platform
+mobile", so every phone got half the trees, two thirds of the grass, a third of the
+lamps and no city past sixty metres, and no setting could undo it. It is now measured
+from physical RAM and core count (< 3.5 GB or < 4 cores).
+
+**World density follows the preset, not the hardware.** Low and Medium build the lite
+world; High and Ultra build all of it. That makes the top of the quality ladder mean
+something on a device that can afford it, and it keeps a cheap phone on the tight
+build.
+
+**Safe mode is a recovery, not a setting.** Reaching the menu clears the flag, so the
+next launch is a normal one; if that launch is the one that fails, the boot screen
+offers safe mode again. Turning it off from Settings rebuilds the scene immediately
+instead of asking for a restart. Safe mode also keeps the sky and the terrain shader
+now — it turns off effects, it is not a pink void.
+
+**Measured nowhere.** There is no phone in this build environment, so none of the
+above is a frame-time claim: it is a description of what the code does. The only
+numbers in this game come from the FPS counter on the device it is running on.

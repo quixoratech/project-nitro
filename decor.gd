@@ -13,6 +13,8 @@ func put(mesh: Mesh, m: Material, at: Vector3, parent: Node3D = self) -> MeshIns
 	parent.add_child(mi)
 	return mi
 
+# A coroutine so the flags and the water can be built across frames instead of in the
+# one frame that would otherwise be the longest of the launch.
 func setup(w, water_at: Vector3) -> void:
 	world = w
 	var pool := PlaneMesh.new()
@@ -30,6 +32,7 @@ func setup(w, water_at: Vector3) -> void:
 	eye.cull_mask = 1
 	mirror.add_child(eye)
 	water.material_override.set_shader_parameter("mirror", mirror.get_texture())
+	await get_tree().process_frame
 	var cloth := Look.shader("""shader_type spatial;
 render_mode cull_disabled;
 void vertex() { VERTEX.z += sin(VERTEX.x * 2.5 - TIME * 6.0) * 0.25 * (VERTEX.x + 1.2); }
@@ -48,6 +51,7 @@ void fragment() { ALBEDO = vec3(0.6, 0.05, 0.03); ROUGHNESS = 0.9; BACKLIGHT = v
 		p.y = world.height(p.x, p.z)
 		put(pole, Look.std(Color(0.8, 0.82, 0.85), 1.0, 0.25), p + Vector3.UP * 3.0)
 		put(flag, cloth, p + Vector3(1.25, 5.3, 0))
+	await get_tree().process_frame
 	for x in [-11.5, 11.5]: fire(world.track_point(0.0) + Vector3(x, 0, 0))
 
 func fire(at: Vector3) -> void:

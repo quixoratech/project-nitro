@@ -63,6 +63,9 @@ func particles(p: CPUParticles3D, size: Vector3, c: Color, amount: int, speed: f
 	p.emitting = false
 	add_child(p)
 
+# A coroutine: the road is eleven ribbons of 360 quads each, and doing all of them in
+# one frame is half a second of main-thread work on a phone. Yielding between them turns
+# one unacceptable frame into a dozen ordinary ones.
 func setup(w, safe := false) -> void:
 	world = w
 	var noise := NoiseTexture2D.new()
@@ -78,6 +81,7 @@ func setup(w, safe := false) -> void:
 	road.normal_scale = 0.2
 	road.cull_mode = BaseMaterial3D.CULL_DISABLED
 	road_mesh = ribbon(-7.6, 7.6, road, 0.06, false)
+	await get_tree().process_frame
 	# Layer 3 only, and the main camera is told to see it. The wet shader samples the
 	# road mirror's viewport texture, so a camera that renders the road while that
 	# viewport is being drawn is a feedback loop: undefined on desktop GL, a driver
@@ -90,9 +94,11 @@ func setup(w, safe := false) -> void:
 	# makes a wide strip of asphalt read as a road you are allowed to be fast on.
 	ribbon(-7.35, -7.05, white, 0.10, false)
 	ribbon(7.05, 7.35, white, 0.10, false)
+	await get_tree().process_frame
 	ribbon(-0.16, 0.16, white, 0.10, true)
 	ribbon(-3.95, -3.65, white, 0.10, true)
 	ribbon(3.65, 3.95, white, 0.10, true)
+	await get_tree().process_frame
 	# Kerb, then pavement. A raised edge and a footway are the two things every real
 	# street has and a painted road on bare terrain does not.
 	var kerb := flat(Color(0.66, 0.65, 0.63))
@@ -101,6 +107,7 @@ func setup(w, safe := false) -> void:
 		var a: float = 7.6 if side > 0.0 else -8.7
 		ribbon(a, a + 1.1, kerb, 0.19, false)
 		ribbon(a + 1.1, a + 1.1 + 2.6, flat(Color(0.48, 0.48, 0.5)), 0.34, false)
+		await get_tree().process_frame
 	particles(rain, Vector3(0.02, 0.7, 0.02), Color(0.7, 0.8, 1.0, 0.5), 220, 2.0, 40.0, false)
 	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	rain.emission_box_extents = Vector3(18, 1, 18)

@@ -123,7 +123,9 @@ func side_dist(p: Vector2, e: float) -> float:
 
 func color_at(p: Vector3) -> Color:
 	var i := region(p)
-	if road_dist(p) < ROAD: return sand_col if i == 0 else Color(0.1, 0.1, 0.12)
+	var d := road_dist(p)
+	if d < 7.4: return Color(0.17, 0.17, 0.19)
+	if d < ROAD: return sand_col if i == 0 else Color(0.19, 0.18, 0.17)
 	if i == 1 and p.y > 6.0: return Color(0.92, 0.94, 0.98)
 	return grounds[i].darkened(absf(noise.get_noise_2d(p.z * 3.0, p.x * 3.0)) * 0.4)
 
@@ -145,7 +147,7 @@ func _ready() -> void:
 	apply_map()
 	noise.seed = 7
 	noise.frequency = 0.015
-	ground = mat(Color.WHITE) if safe else Look.terrain()
+	ground = Look.terrain()
 	var built := 0
 	for cx in range(-6, 6):
 		for cz in range(-6, 6):
@@ -172,7 +174,7 @@ func _ready() -> void:
 			# Yield every few chunks. Building the whole world in one frame blocked the
 			# main thread for seconds on a phone, which Android reports as an ANR and
 			# kills the app: that is a crash with no error in it.
-			if built % 8 == 0: await get_tree().process_frame
+			await get_tree().process_frame
 	# Each of these builds hundreds of instances. Yielding between them is the
 	# difference between one four-hundred-millisecond frame (which Android may kill
 	# the app for) and five ordinary ones.
@@ -401,6 +403,10 @@ func border() -> void:
 	# One barrier segment, 1 m long on Z: foot, waist and cap, then a reflective band.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Skirt: the same barrier, continued a metre and a bit further down. The ring is
+	# one straight chord per segment over rolling ground, so without this the foot
+	# lifts off on the crests and vanishes into the hollows.
+	Look.hull(st, Vector3(0, -0.55, 0), Vector3(0.64, 1.70, 1.0), Color(0.55, 0.55, 0.58))
 	Look.hull(st, Vector3(0, 0.30, 0), Vector3(0.62, 0.60, 1.0), Color(0.68, 0.68, 0.7))
 	Look.hull(st, Vector3(0, 0.78, 0), Vector3(0.41, 0.42, 1.0), Color(0.62, 0.62, 0.65))
 	Look.hull(st, Vector3(0, 1.02, 0), Vector3(0.5, 0.1, 1.0), Color(0.54, 0.54, 0.57))
@@ -430,7 +436,7 @@ func border() -> void:
 		var flat := Vector3(q.x - p.x, 0, q.z - p.z).normalized()
 		if flat == Vector3.ZERO: flat = Vector3.RIGHT
 		var basis := Basis.looking_at(flat, Vector3.UP)
-		mid.y = height(mid.x, mid.z) - 0.15
+		mid.y = maxf(height(p.x, p.z), height(q.x, q.z)) - 0.35
 		# Basis columns are the local axes, so scaling the Z column stretches the
 		# barrier segment along the wall without touching its width or height.
 		var xf := Transform3D(Basis(basis.x, basis.y, basis.z * span), mid)

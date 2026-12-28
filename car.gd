@@ -19,7 +19,7 @@ var impact := 0.0
 var last_v := Vector3.ZERO
 var slip := 0.0
 var wet := 1.0
-var drain := 0.35
+var drain := 0.24
 # Ignition: the car does not pull until it has been started. crank counts down the
 # few tenths of a second the starter motor turns, which is the beat the engine
 # sound starts on.
@@ -105,7 +105,7 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	cfg.accel *= 1.0 + 0.08 * up[0]
 	cfg.top *= 1.0 + 0.04 * up[0]
 	cfg.grip *= 1.0 + 0.08 * up[1]
-	drain = 0.35 - 0.06 * up[2]
+	drain = 0.24 - 0.05 * up[2]
 	world = w
 	mass = cfg.mass
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
@@ -416,11 +416,15 @@ func _physics_process(dt: float) -> void:
 	last_v = linear_velocity
 	slip = absf(linear_velocity.dot(global_basis.x))
 	if drift and v > 8.0: apply_torque(global_basis.y * turn * mass * 2.5)
-	nitro = clampf(nitro + dt * (-drain if boost else 0.06), 0.0, 1.0)
 	var force: float = mass * cfg.accel * 0.25
 	var running: bool = engine or ai
+	# The bottle only empties while it is actually pushing: holding the button with the
+	# engine off, or at terminal speed, used to drain it and give nothing back, which
+	# reads as a button that does not work.
+	var pushing: bool = boost and running and v < cfg.top * 1.3
+	nitro = clampf(nitro + dt * (-drain if pushing else 0.1), 0.0, 1.0)
 	engine_force = (gas * force if v < cfg.top else 0.0) if running else 0.0
-	if boost and running: engine_force = force * 1.8 if v < cfg.top * 1.3 else 0.0
+	if pushing: engine_force = force * 2.0
 	brake = 0.0
 	if running and back:
 		# Brakes are a pedal, not a switch: they bite hard above walking pace and
