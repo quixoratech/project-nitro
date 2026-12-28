@@ -19,7 +19,7 @@ var impact := 0.0
 var last_v := Vector3.ZERO
 var slip := 0.0
 var wet := 1.0
-const BOOST_PULL := 15.0 # m/s^2 of extra acceleration while nitro is held
+const BOOST_PULL := 20.0 # m/s^2 of extra acceleration while nitro is held
 var drain := 0.24
 # The fake contact shadow lives beside the car, not inside it (see contact_shadow)
 var shadow: MeshInstance3D
@@ -475,18 +475,28 @@ func _physics_process(dt: float) -> void:
 	# The bottle only empties while it is actually pushing: holding the button with the
 	# engine off, or at terminal speed, used to drain it and give nothing back, which
 	# reads as a button that does not work.
-	var pushing: bool = boost and v > -1.0 and v < cfg.top * 1.35
+	var pushing: bool = boost and absf(v) < cfg.top * 1.35
 	nitro = clampf(nitro + dt * (-drain if pushing else 0.1), 0.0, 1.0)
 	engine_force = (gas * force if v < cfg.top else 0.0) if running else 0.0
 	if pushing:
-		engine_force = force * 2.2
-		# The engine force on its own is limited by what the tyres can put down: on a
-		# VehicleBody3D asking for twice the torque mostly spins the wheels, which is
-		# exactly why the boost button felt like it did nothing. This is the same push
-		# applied straight to the body, so it always arrives.
+		engine_force = force * 3.0
+		# Engine force alone is only ever a request: a VehicleBody3D puts it through the
+		# tyres, and the tyres are allowed to refuse it. The boost is also a force on
+		# the body, applied through the physics server rather than by writing
+		# linear_velocity, because the wheel solver runs after this function and a
+		# hand-written velocity was being overwritten in the same step.
 		var flat := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
-		var dir: Vector3 = flat.normalized() if flat.length() > 2.0 else global_basis.z.normalized()
-		linear_velocity += dir * BOOST_PULL * dt
+		var dir: Vector3
+		if flat.length() > 3.0:
+			dir = flat.normalized()
+		else:
+			# Standing still: push the way the circuit goes. Guessing which way the
+			# model's nose points is what made this push backwards into the engine.
+			var ang: float = atan2(global_position.z, global_position.x)
+			dir = world.track_point(ang + 0.02) - world.track_point(ang)
+			dir.y = 0.0
+			dir = dir.normalized()
+		apply_central_force(dir * mass * BOOST_PULL)
 	brake = 0.0
 	if running and back:
 		# Brakes are a pedal, not a switch: they bite hard above walking pace and
