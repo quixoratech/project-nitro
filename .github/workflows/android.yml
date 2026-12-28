@@ -174,9 +174,42 @@ jobs:
             echo "::error title=no v2 signature::Android 7 and 8 will refuse this APK"; exit 1; }
           unzip -l ProjectNitro.apk | grep -E 'META-INF/.*\.(RSA|SF)' | head -3
 
+      # A phone that answers INSTALL_PARSE_FAILED_NO_CERTIFICATES to a file apksigner
+      # calls valid is nearly always reading a damaged download, or a signature scheme
+      # its installer mishandles. The first is answered by publishing the size and the
+      # checksum, and both are answered by having a second file to try: the same APK
+      # with the same key, signed v1+v2 only, which every Android from 4.3 to now reads.
+      - name: Build the v1+v2 fallback
+        run: |
+          set -e
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          cp ProjectNitro.apk ProjectNitro-v1v2.apk
+          "$bt/apksigner" sign \
+            --ks "$KS_PATH" --ks-type "$KS_TYPE" --ks-key-alias "$KS_USER" \
+            --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
+            --v4-signing-enabled false \
+            --min-sdk-version 21 ProjectNitro-v1v2.apk
+          "$bt/apksigner" verify --verbose --min-sdk-version 21 ProjectNitro-v1v2.apk | head -12
+          sha256sum ProjectNitro-v1v2.apk | cut -d' ' -f1 > ProjectNitro-v1v2.apk.sha256
+          echo "::notice title=fallback APK::$(stat -c%s ProjectNitro-v1v2.apk) bytes, $(cat ProjectNitro-v1v2.apk.sha256)"
+
       - name: Check the APK is complete
         run: |
           set -e
+          # Exactly one JAR signature. Two of them — a leftover from the export plus
+          # ours — is the classic way to get an APK that apksigner calls signed and a
+          # phone calls INSTALL_PARSE_FAILED_NO_CERTIFICATES, so it is counted rather
+          # than assumed.
+          for f in ProjectNitro.apk ProjectNitro-v1v2.apk; do
+            sf="$(unzip -l "$f" | grep -cE 'META-INF/[^/]+[.]SF$' || true)"
+            rsa="$(unzip -l "$f" | grep -cE 'META-INF/[^/]+[.](RSA|DSA|EC)$' || true)"
+            echo "$f: $sf manifest signature file(s), $rsa key block(s)"
+            [ "$sf" = "1" ] || { echo "::error title=JAR signature count::$f has $sf .SF entries, a phone needs exactly one"; exit 1; }
+            [ "$rsa" = "1" ] || { echo "::error title=JAR signature blocks::$f has $rsa key blocks, a phone needs exactly one"; exit 1; }
+            # A truncated transfer is the other way to get that error
+            unzip -tq "$f" > /dev/null || { echo "::error title=zip integrity::$f is a damaged archive"; exit 1; }
+          done
           unzip -l ProjectNitro.apk | grep -E "lib/(arm64-v8a|armeabi-v7a)/libgodot" | head -4
           if unzip -l ProjectNitro.apk | grep -qE "tests/|signing/"; then
             echo "::error title=apk contents::tests or signing material ended up in the APK"
@@ -212,6 +245,8 @@ jobs:
           path: |
             ProjectNitro.apk
             ProjectNitro.apk.sha256
+            ProjectNitro-v1v2.apk
+            ProjectNitro-v1v2.apk.sha256
           if-no-files-found: error
 
       - name: Publish to the latest-build release
@@ -222,15 +257,21 @@ jobs:
         run: |
           set -e
           note="Automatic build of ${GITHUB_SHA:0:7} from ${GITHUB_REF_NAME} on $(date -u +%Y-%m-%d)."
+          fallback_sha="$(cat ProjectNitro-v1v2.apk.sha256)"
           if [ "$KS_SRC" = "throwaway" ]; then
             note="$note Signed with a throwaway key: the previous build must be uninstalled first, and this one will not update either."
           fi
           gh release view latest-build >/dev/null 2>&1 || \
             gh release create latest-build --title "Latest APK build" --notes "$note"
           note="$note
-          SHA-256: \`$SHA256\`  ($(stat -c%s ProjectNitro.apk) bytes, signed v1+v2+v3 for Android 5 and up)
-          Signing key: $KS_SRC, certificate SHA-256 \`${CERT_SHA:-unknown}\`"
-          gh release upload latest-build ProjectNitro.apk ProjectNitro.apk.sha256 --clobber
+          ProjectNitro.apk: $(stat -c%s ProjectNitro.apk) bytes, signed v1+v2+v3 for Android 5 and up
+          SHA-256: \`$SHA256\`
+          ProjectNitro-v1v2.apk: $(stat -c%s ProjectNitro-v1v2.apk) bytes, the same app signed v1+v2 only — use this one if the first file is rejected with INSTALL_PARSE_FAILED_NO_CERTIFICATES
+          SHA-256: \`$fallback_sha\`
+          Signing key: $KS_SRC, certificate SHA-256 \`${CERT_SHA:-unknown}\`
+          If your download is not exactly the byte count above, it was truncated: download it again."
+          gh release upload latest-build ProjectNitro.apk ProjectNitro.apk.sha256 \
+            ProjectNitro-v1v2.apk ProjectNitro-v1v2.apk.sha256 --clobber
           gh release edit latest-build --notes "$note"
           echo "### Download: https://github.com/${GITHUB_REPOSITORY}/releases/download/latest-build/ProjectNitro.apk" >> "$GITHUB_STEP_SUMMARY"
 
@@ -245,7 +286,8 @@ jobs:
         run: |
           set -e
           mkdir -p back && cd back
-          gh release download latest-build -p ProjectNitro.apk -p ProjectNitro.apk.sha256 --clobber
+          gh release download latest-build -p ProjectNitro.apk -p ProjectNitro.apk.sha256 \
+            -p ProjectNitro-v1v2.apk -p ProjectNitro-v1v2.apk.sha256 --clobber
           want="$(awk '{print $1}' ProjectNitro.apk.sha256)"
           got="$(sha256sum ProjectNitro.apk | cut -d' ' -f1)"
           echo "published: $got"

@@ -28,7 +28,7 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
-const VER := "1.8"
+const VER := "1.9"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 var data := {}
@@ -91,6 +91,7 @@ var wet_strength := -1.0
 var blur_drawn := -1.0
 var water_at := Vector3.ZERO
 var mirror_on := false
+var marker_t := 0.0
 var sun := DirectionalLight3D.new()
 var fill := DirectionalLight3D.new()
 var env := Environment.new()
@@ -186,6 +187,10 @@ func _ready() -> void:
 	# so the lite world is now what a *low* preset means rather than what every default
 	# install gets. A phone with little RAM keeps the lite world until High.
 	world.lite = safe or int(data.quality) < (2 if weak else 1)
+	# Ultra builds a denser terrain: 22 cells across a chunk instead of 18, and a
+	# 10-cell far mesh instead of 8. It is 50% more triangles on the ground and the
+	# far hillside stops being four-metre blocks at 200 m. Only Ultra pays for it.
+	world.detail = 22 if int(data.quality) >= 3 else 18
 	add_child(world)
 	# The world builds itself across frames, one chunk at a time. Everything below —
 	# the camera, the effects, the cars, the menu — reads the world, so this waits for
@@ -421,7 +426,13 @@ func apply_quality() -> void:
 	# 1080p panel that is four times the fill rate for a difference nobody can see on a
 	# six-inch screen. This has to happen before scale_ceiling is read, or the dynamic
 	# scaler climbs straight back to the value the preset asked for.
-	if mobile: vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.9 if not weak else 0.78)
+	# The resolution cap on a phone follows the preset now. It used to be one flat 0.9,
+	# or 0.78 on a low-memory device, whatever preset was selected: a 2 GB phone could
+	# choose Ultra and still render at 78% of its screen for ever, which is why Ultra
+	# on a phone looked like a soft Medium. A weak device keeps a cap but it is per
+	# preset, and the dynamic governor above still gives resolution back only up to
+	# this ceiling and takes it away the moment the frame rate says so.
+	if weak: vp.scaling_3d_scale = minf(vp.scaling_3d_scale, [0.68, 0.8, 0.88, 0.95][q])
 	scale_ceiling = vp.scaling_3d_scale
 	Engine.max_fps = [30, 45, 60, 60][q] if not mobile else [30, 40, 55, 60][q]
 	# Anti-aliasing: the preset picks one, unless the player overrode it
@@ -444,12 +455,15 @@ func apply_quality() -> void:
 	# Glow and colour grading are the two effects that cost the most fill rate per
 	# pixel on a phone, and the ones whose absence nobody notices at 60 frames a
 	# second on a 6-inch screen.
-	env.glow_enabled = q >= 2 and not mobile
+	# Ultra means Ultra on a phone: bloom and colour grading are one fixed-cost chain
+	# each, and an Ultra without them is a High with a higher name. The preset tuner is
+	# what protects the frame rate, not the absence of the effect.
+	env.glow_enabled = q >= 3 or (q >= 2 and not mobile)
 	env.glow_intensity = [0.4, 0.5, 0.7, 0.9][q]
 	env.glow_bloom = [0.0, 0.02, 0.06, 0.1][q]
 	env.glow_hdr_threshold = 1.05
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT if q >= 3 else Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.adjustment_enabled = q >= 3 and not mobile
+	env.adjustment_enabled = q >= 3
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.1
 	# World detail: grass, city lights and the draw distance
@@ -477,7 +491,10 @@ func apply_quality() -> void:
 		# it every frame, on a device with 2 GB of memory in total. A phone at the two
 		# low presets gets a quarter of that, and the top two, which only a device with
 		# room to spare can hold, keep the full atlas.
-		RenderingServer.directional_shadow_atlas_set_size(4096 if q >= 2 else (2048 if q >= 1 else 1024), false)
+		RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 2048, 4096][q], false)
+		# Softer penumbra is what a bigger shadow map is actually for; the filter is the
+		# other half of the same look, and it costs a few ALU per shadowed pixel.
+		RenderingServer.directional_soft_shadow_filter_set_quality(4 if q >= 3 else 3)
 	# Two shader switches that exist only for the bottom preset
 	# Both of these are one extra texture sample in a fragment shader, and both of them
 	# are the difference between a landscape and a painted carpet. They are on at every
@@ -1183,6 +1200,7 @@ func _physics_process(dt: float) -> void:
 	if mode == 1 and time >= 0.0: replay()
 	if time > 10.0: mark("racing fine")
 	var place := 1
+	var player_prog := progress(player)
 	for c in cars:
 		c.freeze = time < 0.0
 		# Only count checkpoints once the race is actually running. The grid is placed
@@ -1191,9 +1209,14 @@ func _physics_process(dt: float) -> void:
 		if time > 0.0:
 			var t: Vector3 = world.track_point(TAU * (c.passed % CPS) / CPS)
 			if Vector2(c.position.x - t.x, c.position.z - t.z).length() < 18.0: c.passed += 1
-		if c != player and progress(c) > progress(player): place += 1
+		if c != player and progress(c) > player_prog: place += 1
 	feel(dt)
-	marker.position = world.track_point(TAU * (player.passed % CPS) / CPS) + Vector3.UP * 15.0
+	# The pillar marks the next checkpoint; it is 30 m tall and it does not need to be
+	# re-derived from the terrain function sixty times a second.
+	marker_t += dt
+	if marker_t > 0.1:
+		marker_t = 0.0
+		marker.position = world.track_point(TAU * (player.passed % CPS) / CPS) + Vector3.UP * 15.0
 	var v_signed: float = player.linear_velocity.dot(player.global_basis.z)
 	var kmh: float = absf(v_signed) * 3.6
 	var gear := mini(int(kmh / 35.0) + 1, 6)
@@ -1485,7 +1508,8 @@ func _process(dt: float) -> void:
 	var rig := orbit_rig(dt) if cam_mode >= 4 else chase_rig(cam_mode, dt)
 	var fov: float = rig[1] + minf(speed * 0.34, 18.0)
 	shake = move_toward(shake, 0.0, dt * 2.0)
-	var jitter := Vector3(randf() - 0.5, randf() - 0.5, 0.0) * shake
+	var jitter := Vector3.ZERO
+	if shake > 0.001: jitter = Vector3(randf() - 0.5, randf() - 0.5, 0.0) * shake
 	if rig[2]: # the rig already set the transform: hood and bumper cameras ride the car
 		cam.global_transform = rig[0]
 	else:

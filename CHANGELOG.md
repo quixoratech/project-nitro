@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.9
+
+**Installing.** The build publishes two files: `ProjectNitro.apk` signed v1+v2+v3, and
+`ProjectNitro-v1v2.apk`, the same app with the same signing key signed with the older two
+schemes only, for an installer that rejects the first one. The build now also proves the
+things a phone checks and a desktop tool can miss: exactly one JAR signature in the
+archive (two of them is the classic cause of `INSTALL_PARSE_FAILED_NO_CERTIFICATES`), a
+zip that is not truncated, and an independent `jarsigner` verification. The release notes
+carry the exact byte count and SHA-256 of each file, so a damaged download can be spotted
+before it reaches the installer.
+
+**Ultra is Ultra on a phone.** The resolution cap on a phone used to be one flat 0.9 —
+0.78 on a low-memory device — whatever preset was chosen, so a 2 GB phone could pick
+Ultra and still render at 78% of its screen for ever. The cap now follows the preset
+(0.68 / 0.8 / 0.88 / 0.95 on a low-memory device, up to native on a roomy one), and the
+dynamic governor still gives resolution back only up to that ceiling and takes it away
+when the frame rate falls. Bloom and colour grading, which were switched off on every
+phone, are back at Ultra: an Ultra without them was a High with a different label.
+
+**Better ground.** Anisotropic sampling on the terrain and the road, which is where a
+racing camera actually looks (grazing angles a few metres ahead of the wheels). Ultra
+adds 50% more terrain triangles (22 cells across a chunk instead of 18) and a denser far
+mesh, so a hillside at 200 m is a hillside and not four-metre blocks.
+
+**Fewer trips to the same place.** Each car asked the terrain function for the ground
+under it twice per frame (shadow and out-of-the-world net); it asks once. The checkpoint
+pillar is re-derived at 10 Hz instead of 60, the camera stops drawing random numbers when
+it is not shaking, and the race position is computed once per frame instead of once per
+car.
+
 ## 1.8
 
 An optimisation release: the same world, the same effects, less work per frame and

@@ -414,12 +414,12 @@ func contact_shadow(s: Vector3) -> void:
 	shadow.basis = Basis(Vector3.RIGHT, -PI * 0.5)
 	shadow.top_level = true
 	parent.add_child(shadow)
-	update_shadow()
+	update_shadow(world.height(global_position.x, global_position.z) if world != null else 0.0)
 
-func update_shadow() -> void:
+func update_shadow(ground: float) -> void:
 	if not is_instance_valid(shadow) or world == null: return
 	var p := global_position
-	var g: float = world.height(p.x, p.z) + 0.07
+	var g: float = ground + 0.07
 	shadow.global_position = Vector3(p.x, g, p.z)
 	# Fade out as the car leaves the ground, and shrink a little with height
 	var lift: float = clampf(1.0 - (p.y - g) / 3.5, 0.0, 1.0)
@@ -449,9 +449,13 @@ func _physics_process(dt: float) -> void:
 		if crank <= 0.0:
 			crank = 0.0
 			engine = true
-	update_shadow()
-	if freeze: return
+	# One terrain sample per car per frame. The shadow and the out-of-the-world net both
+	# need the ground under the car, and both were asking the terrain function for it
+	# separately, four cars deep.
 	var pos := global_position
+	var ground: float = world.height(pos.x, pos.z) if world != null else 0.0
+	update_shadow(ground)
+	if freeze: return
 	var v := linear_velocity.dot(global_basis.z)
 	var gas := 0.0
 	var turn := 0.0
@@ -572,7 +576,7 @@ func _physics_process(dt: float) -> void:
 		angular_velocity *= 0.5
 	# Out of the world is not a state: if the car is more than a car's height below the
 	# ground it is under the terrain, whatever the reason, so put it back on the road.
-	if world != null and pos.y < world.height(pos.x, pos.z) - 6.0:
+	if world != null and pos.y < ground - 6.0:
 		place(atan2(pos.z, pos.x), 0.0)
 		impact = 0.0
 		return
