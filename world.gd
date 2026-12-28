@@ -109,7 +109,15 @@ func height(x: float, z: float) -> float:
 	var i := int(s) % 4
 	var amp := lerpf(amps[i], amps[(i + 1) % 4], smoothstep(0.7, 1.0, s - floorf(s)))
 	var rad := Vector2(x, z).length()
-	var h := base(a) * smoothstep(0.0, 90.0, rad) + noise.get_noise_2d(x, z) * amp * smoothstep(ROAD + 2.0, 50.0, absf(rad - track_r(a)))
+	var d := absf(rad - track_r(a))
+	var h := base(a) * smoothstep(0.0, 90.0, rad) + noise.get_noise_2d(x, z) * amp * smoothstep(ROAD + 2.0, 50.0, d)
+	# A shallow dip under the road corridor. The road is a ribbon drawn on top of the
+	# terrain and the terrain grid is four metres across, so in a dip the straight edge
+	# between two grid points rises above the ribbon and the road disappears into the
+	# dirt — a black wedge at every crest and every hollow. Twelve centimetres of dip
+	# under the corridor means the road always wins, and it is nothing under a wheel.
+	if d < 12.0:
+		h -= 0.12 * (1.0 - smoothstep(4.0, 12.0, d))
 
 	if rad < track_r(a) - 9.0:
 		for e in ENDS:
@@ -153,7 +161,7 @@ func _ready() -> void:
 		for cz in range(-6, 6):
 			var mid := Vector3((cx + 0.5) * SIZE, 0, (cz + 0.5) * SIZE)
 			if Vector2(mid.x, mid.z).length() > track_r(atan2(mid.z, mid.x)) + 140.0: continue
-			var mi := terrain(cx, cz, RES, mid)
+			var mi := terrain(cx, cz, RES if lite else 18, mid)
 			# Overlap the two detail levels and dither one out as the other fades in,
 			# so the swap at LOD_AT is not a visible pop.
 			mi.visibility_range_end = LOD_AT
