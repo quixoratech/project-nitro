@@ -76,6 +76,8 @@ var far_mat: ShaderMaterial
 # Set by main.gd before this node enters the tree: a phone gets fewer obstacles,
 # fewer collision bodies and less grass so both startup and the frame budget fit.
 var lite := false
+# Terrain cells across a chunk. 18 everywhere, 22 on Ultra (see main.gd).
+var detail := 18
 # Set when the whole world has actually been built. main.gd waits on it: the build is
 # a coroutine, so returning from add_child() means "the first chunk is started", not
 # "the world is there".
@@ -165,7 +167,7 @@ func _ready() -> void:
 		for cz in range(-6, 6):
 			var mid := Vector3((cx + 0.5) * SIZE, 0, (cz + 0.5) * SIZE)
 			if Vector2(mid.x, mid.z).length() > track_r(atan2(mid.z, mid.x)) + 140.0: continue
-			var mi := terrain(cx, cz, RES if lite else 18, mid)
+			var mi := terrain(cx, cz, RES if lite else detail, mid)
 			# Overlap the two detail levels and dither one out as the other fades in,
 			# so the swap at LOD_AT is not a visible pop.
 			mi.visibility_range_end = LOD_AT if not lite else 0.0
@@ -188,7 +190,7 @@ func _ready() -> void:
 			# trade a weak GPU wants. The near chunk above is told to stay visible for
 			# ever in that case, or there would be a hole at LOD_AT.
 			if not lite:
-				var far := terrain(cx, cz, 8, mid)
+				var far := terrain(cx, cz, 8 if detail <= 18 else 10, mid)
 				far.visibility_range_begin = LOD_AT - LOD_FADE
 				far.visibility_range_begin_margin = LOD_FADE
 				far.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
