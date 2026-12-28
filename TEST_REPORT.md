@@ -31,3 +31,15 @@ tests/ghost.gd: a finished time trial records a ghost, the next one replays it, 
 All headless scripts in tests/ and a boot of the exported game pack ran with no script errors. The APK signature verifies; it holds arm64 and 32-bit libraries. The APK has NOT been installed or run on any Android device: startup, touch, sound, FPS, memory and heat are unverified.
 ## Version 1.2
 Headless race, roads and all-mode tests pass; valley, desert, water, start gate rendered with Mesa softpipe. At the start line on Low: 28k triangles (was 15k). Not run on a phone by us: FPS, shadows and reflection on Mali, heat.
+## Version 1.7
+`tests/ground.gd` is new and exists because of the report in this release. It asks the
+physics server, not the game: a ray dropped from just above the expected surface at
+every point of a 7 x 20 grid over the built map has to land, and a car left to settle
+at nine mid-map points has to stay on the ground. It also reads the rock ring and fails
+if any boulder sits closer than 18 m to the road. It passes on `92415dd` and on the
+merged `ba3e575`, and the rest of the suite, the APK job and the render job are green on
+both.
+
+The rest is not verified. Nobody has looked at this build: the new rocks, the moved
+boulder ring and the water mirror being gone on a phone have not been seen rendered, on
+a device or here, and the adaptive tuner has never run against a real frame rate.

@@ -78,6 +78,13 @@ Screenshots go to `user://shots/`.
 | `roads.gd` | both cross-country roads driven end to end, world map |
 | `perf.gd` | draw calls and triangles at the start line on Low |
 | `stress.gd` | all modes, presets, weathers, garage, water, impacts, safe mode |
+| `ground.gd` | a ray dropped across the built map finds ground where the terrain function says it is, a car settles at nine mid-map points without falling through, and no boulder sits inside 18 m of the road |
+| `nitro.gd` | the boost moves the car on its own with the throttle released |
+| `hud.gd` | every on-screen pad is inside the viewport at three screen shapes |
+| `settings.gd` | the settings Back button exists, is on screen and is the last child drawn |
+| `boot.gd` | boot screen, splash-free start, safe mode |
+| `city.gd` | the neon quarter builds and its silhouettes are instanced |
+| `render.gd` | the real renderer at Ultra, night and rain, failing on any shader error |
 | `look.gd` | night/dawn screenshots of the valley and desert |
 | `boot.gd` | the boot screen reaches the main scene, with and without safe mode |
 | `settings.gd` | every graphics option through its arrows: quality presets, AA, FPS switch, weather, time of day |

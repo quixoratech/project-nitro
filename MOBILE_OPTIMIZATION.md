@@ -53,8 +53,8 @@ mirroring into the water only, and only on High.
 
 The frame-rate governor starts at whichever preset was saved, drops the 3D scale by
 0.05 after three seconds under 26 fps, and gives it back after two and a half seconds
-above 48. It never changes the preset during a race: the preset is tuned once, four
-seconds in, and then saved.
+above 48. Since 1.7 it can also change the preset, and it keeps doing it for the whole
+session (see below).
 
 ## 1.5: what actually changed about the cost
 
@@ -88,3 +88,41 @@ now — it turns off effects, it is not a pink void.
 **Measured nowhere.** There is no phone in this build environment, so none of the
 above is a frame-time claim: it is a description of what the code does. The only
 numbers in this game come from the FPS counter on the device it is running on.
+
+## 1.7: the preset follows the phone
+
+**The preset is no longer decided once.** It used to be tuned four seconds into the
+first race and then saved, which meant a phone that was fine for four seconds and then
+cooked was stuck on that preset for the rest of its life, and a phone that started slow
+never got its quality back. The tuner now runs for the whole session in three-second
+windows: below 24 fps it steps the preset down, above 55 fps it steps back up, and it
+may never climb above the preset chosen in Settings — that choice is a ceiling, and it
+is saved as `ceiling` so the game remembers it. A player who picks Ultra gets Ultra
+until the phone proves it cannot, and then gets a playable game instead.
+
+**A phone no longer gets the expensive half of any preset.** Four things are now
+mobile-only caps applied inside every preset rather than features of the top two:
+
+| | Desktop Low..Ultra | Phone Low..Ultra |
+| --- | --- | --- |
+| 3D render scale | 0.68 / 0.8 / 0.92 / 1.0 | same, capped at 0.9 (0.78 on a low-memory device) |
+| Draw distance | 180 / 300 / 460 / 620 m | 180 / 260 / 340 / 380 m |
+| Directional shadows | off / 2 / 4 / 4 cascades | off / 2 / 2 / 2 cascades, 40-90 m |
+| Water mirror camera | High and Ultra | never |
+
+The cap is applied before the dynamic scaler reads its ceiling, so the scaler cannot
+climb back to the value the preset asked for. The mirrored water camera was the single
+biggest fixed cost in the game: a second render of the same scene at the same settings,
+for a reflection nobody can see at speed. The pond areas are where the report's frame
+rate collapsed.
+
+**Every chunk has collision.** Collision used to be built only for chunks within 95 m of
+the road, on the reasoning that nothing drives anywhere else. Both cross-country roads
+run through the middle of the map, so the car drove off the end of the collision and
+fell out of the world. Every chunk now gets a concave body — a few kilobytes and a
+millisecond each, at load — and there is a second net: a car more than six metres below
+the terrain is put back on the road.
+
+**Nothing here is measured.** There is no phone in this build environment. The table
+above describes what the code does, not what a device achieves; the only frame rate that
+means anything is the one on the phone in your hand, in the corner of the screen.
