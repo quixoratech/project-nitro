@@ -542,6 +542,12 @@ func _physics_process(dt: float) -> void:
 		global_position = Vector3(cos(a) * r, pos.y, sin(a) * r)
 		linear_velocity *= 0.35
 		angular_velocity *= 0.5
+	# Out of the world is not a state: if the car is more than a car's height below the
+	# ground it is under the terrain, whatever the reason, so put it back on the road.
+	if world != null and pos.y < world.height(pos.x, pos.z) - 6.0:
+		place(atan2(pos.z, pos.x), 0.0)
+		impact = 0.0
+		return
 	var throttle := gas > 0.5
 	var pinned: bool = absf(v) < 1.2 and throttle
 	stuck = stuck + dt if global_basis.y.y < 0.3 or (ai and absf(v) < 1.0) or pinned else 0.0

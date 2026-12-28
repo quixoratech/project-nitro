@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.7
+
+The build where the ground is there and the phone gets to keep its frame rate.
+
+**Falling out of the world.** Terrain collision was only built for chunks within 95 m
+of the ring road, which left the entire middle of the map — where both cross-country
+roads and the sky bridge run — with nothing to stand on. Driving onto that road drove
+you straight through the ground. Every chunk has collision now, and there is a second
+net behind it: a car more than six metres below the ground is put back on the road,
+whatever caused it.
+
+**Rocks.** They were two noise-pushed seven-sided spheres in one brown, with one huge
+bump of normal map across each. They are now twelve-sided, displaced by a broad shape
+noise plus a tight chipping noise, shaded per facet, with moss on the faces that point
+at the sky, a tighter stone normal map, per-instance rotation and scale — and they sit
+between 19 and 46 m from the road instead of 14, because a boulder six metres off the
+tarmac is a thing you hit in the dark.
+
+**"Ultra does not run on my phone."** The preset was decided once, four seconds into a
+race, and never looked again. It now adapts for the whole race: three-second windows,
+down a step below 24 fps, up a step above 55, and it can never climb past the preset
+chosen in Settings. On top of that, a phone no longer gets the expensive half of any
+preset: two shadow cascades at every preset (four on desktop), 3D capped at 0.9 of the
+screen (0.78 on a low-memory device), draw distance capped at 380 m, and **the water's
+mirrored camera is desktop only** — it was a second full render of the scene, and it is
+what made the pond areas drop to single-digit frames.
+
+**Also fixed**
+- The tunnel is two draw calls instead of fifty-six.
+- Terrain off the road no longer casts shadows, and neither do trees, buildings or the
+  skyline: all of it was outside the shadow distance anyway.
+
 ## 1.6
 
 The build where the boost and the back button work.
