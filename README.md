@@ -49,9 +49,10 @@ car (engine, tyres, nitro) and five paint colours live in the garage.
 drift challenge, exploration (20 orbs and 4 landmarks), checkpoint rush, off-road
 challenge and delivery run. **Weather:** clear, rain, fog. **Time of day:** day, sunset,
 night (with headlights). **Rivals:** easy, normal, hard (hard rivals use nitro and
-overtake). **Graphics:** Low / Medium / High / Ultra — a phone starts at Low and is
-tuned once from the frame rate it actually achieves, and the 3D resolution drops
-further if the frame rate stays under 26.
+overtake). **Graphics:** Low / Medium / High / Ultra — a phone starts at Medium and the game
+keeps adapting for the whole session: under 24 fps it steps down a preset, over 55 it
+steps back up, and it never climbs above the preset you chose. On a phone every preset
+also caps 3D resolution, draw distance and shadow cascades.
 
 **Maps.** Four circuits from one generator: the ring is a radius plus two harmonics,
 and each map has its own, so the corners are in different places and a lap is a
@@ -95,7 +96,13 @@ Interiors of the look that matter:
 * **City** - seven tower silhouettes with set-backs and cornices, instanced at street
   scale, windows lit after dark, neon signage on the blocks.
 * **Wet road** - puddle-masked gloss with a planar reflection from a mirrored camera
-  on High and Ultra.
+  on High and Ultra — desktop only: it is a second render of the scene, and on a phone
+  it cost more than the whole rest of the frame.
+* **Ground** - every terrain chunk carries collision, the whole map inside the
+  barriers, not just the corridor around the road.
+* **Rocks** - twelve-sided, two noise displacements (a broad shape and a tight chip),
+  per-facet shading and moss on upward faces, turned and scaled per instance, and set
+  19 m or more back from the tarmac.
 * **Night** - additive headlight beams, bloom on the emissive lamps and signs.
 * **Speed** - radial motion blur above 50 km/h, stronger on nitro.
 
