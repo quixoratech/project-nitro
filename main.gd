@@ -28,10 +28,17 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
+const VER := "1.6"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 var data := {}
 var confirm_reset := false
+# True while a sub-screen (settings, garage, world map) is open, so the system back
+# gesture and Escape know they have somewhere to go.
+var in_sub := false
+# The value label of every settings row, so changing one rebuilds a word instead of
+# the whole screen (which used to flash on every tap).
+var row_labels := {}
 # True once the world, the road, the decor and the sound are all built. The headless
 # tests wait on this instead of guessing a frame number: every await in the build path
 # moves the finish line, and a guessed number is a test that fails because the game
@@ -60,10 +67,7 @@ var mobile := OS.has_feature("mobile")
 var weak: bool = int(OS.get_memory_info().physical) < 3500000000 or OS.get_processor_count() < 4
 var cam_mode := 0
 var orbit := 0.0
-var ign_wait := 0.0
 var floor_scale := 0.55
-var ign: TextureButton
-var ign_tag: Label
 var pad_nitro: TouchScreenButton
 var menu_btn: TextureButton
 var pause_btn: TextureButton
@@ -168,10 +172,10 @@ func _ready() -> void:
 	world = World.new()
 	world.map_id = int(data.map)
 	world.safe = safe
-	# World density follows the preset the player chose, not the fact that the device is
-	# a phone: Low and Medium build the lite world, High and Ultra build all of it. Safe
-	# mode is always lite.
-	world.lite = safe or int(data.quality) < 2
+	# World density follows the preset, and the preset starts at Medium on every device,
+	# so the lite world is now what a *low* preset means rather than what every default
+	# install gets. A phone with little RAM keeps the lite world until High.
+	world.lite = safe or int(data.quality) < (2 if weak else 1)
 	add_child(world)
 	# The world builds itself across frames, one chunk at a time. Everything below —
 	# the camera, the effects, the cars, the menu — reads the world, so this waits for
@@ -446,8 +450,12 @@ func apply_quality() -> void:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if q >= 1 else DirectionalLight3D.SHADOW_ORTHOGONAL
 		sun.directional_shadow_max_distance = [40.0, 55.0, 75.0, 150.0][q]
 	# Two shader switches that exist only for the bottom preset
-	if world.ground is ShaderMaterial: world.ground.set_shader_parameter("detail_layers", 1.0 if q >= 1 else 0.5)
-	if env.sky != null: env.sky.sky_material.set_shader_parameter("cloud_detail", [0.5, 1.0, 1.0, 1.0][q])
+	# Both of these are one extra texture sample in a fragment shader, and both of them
+	# are the difference between a landscape and a painted carpet. They are on at every
+	# preset now, including the bottom one: a low-end device gets fewer pixels, not a
+	# different world.
+	if world.ground is ShaderMaterial: world.ground.set_shader_parameter("detail_layers", 1.0)
+	if env.sky != null: env.sky.sky_material.set_shader_parameter("cloud_detail", 1.0)
 	if data.weather == 2: env.fog_density *= 3.0
 	extras.rain.amount = [90, 200, 320, 460][q]
 	extras.rain.emitting = data.weather == 1 and not safe
@@ -504,6 +512,7 @@ func row(v: Node, title: String, value: String, step: Callable) -> void:
 	l.add_theme_color_override("font_color", Clay.INK)
 	l.add_theme_constant_override("outline_size", 0)
 	var mid := label(h, value, 26)
+	row_labels[title] = mid
 	mid.custom_minimum_size.x = 200
 	mid.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mid.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -519,6 +528,24 @@ func row(v: Node, title: String, value: String, step: Callable) -> void:
 		h.add_child(b)
 	v.add_child(slab)
 
+# The way out of any sub-screen. It is a Control added last, in the corner, at a
+# position measured from the viewport, so nothing that scrolls, rebuilds or is drawn
+# later can cover it: the settings screen used to put "Back" in the header grid, where
+# the clay card started 13 pixels below it and the button disappeared underneath.
+func back_button() -> void:
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var b := Button.new()
+	b.text = "Back"
+	b.custom_minimum_size = Vector2(170, 60)
+	b.size = Vector2(170, 60)
+	b.position = Vector2(vs.x - 186.0, 12.0)
+	b.add_theme_font_size_override("font_size", 28)
+	Clay.dress(b, Clay.PEACH)
+	b.pressed.connect(show_menu, CONNECT_DEFERRED)
+	b.process_mode = Node.PROCESS_MODE_ALWAYS
+	ui.add_child(b)
+	in_sub = true
+
 func head(v: Node, text: String) -> void:
 	# A section title that is itself a lump of clay, so the panel reads top to bottom
 	# as one material instead of a list with bold words splashed on it.
@@ -532,44 +559,66 @@ func head(v: Node, text: String) -> void:
 	wrap.add_child(pill)
 	v.add_child(wrap)
 
+# What a row should say, worked out from the data. One function, so a row that is
+# changed in place and a row that is built cannot disagree.
+func row_text(title: String) -> String:
+	var q: int = clampi(int(data.quality), 0, PRESETS.size() - 1)
+	match title:
+		"Quality preset": return PRESETS[q]
+		"Anti-aliasing":
+			var aa: int = clampi(int(data.aa), -1, AA_NAMES.size() - 1)
+			return "Auto (" + AA_NAMES[[0, 1, 2, 3][q]] + ")" if aa < 0 else AA_NAMES[aa]
+		"Show FPS": return "On" if data.fps_show else "Off"
+		"Camera": return CAM_MODES[clampi(int(data.cam), 0, CAM_MODES.size() - 1)]
+		"Map (rebuilds)": return map_name()
+		"Weather": return WEATHER[clampi(int(data.weather), 0, WEATHER.size() - 1)]
+		"Time of day": return TIMES[clampi(int(data.tod), 0, TIMES.size() - 1)]
+		"Rivals": return LEVELS[clampi(int(data.level), 0, LEVELS.size() - 1)]
+	return ""
+
+func refresh_rows() -> void:
+	for title in row_labels:
+		var l = row_labels[title]
+		if is_instance_valid(l): l.text = row_text(title)
+
 func settings() -> void:
+	row_labels.clear()
 	var g := screen("Settings. ")
-	button(g, "Back", show_menu)
 	if safe: button(g, "Safe mode is ON: turn it off and rebuild", safe_off)
 	# Eleven rows and three sliders do not fit on a phone in portrait, so they live on
 	# a card that scrolls instead of running off the bottom of the screen.
 	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var top: float = 196.0 if vs.y > 640.0 else 150.0
 	var card := Clay.Card.new()
 	card.tint = Clay.CARD
-	card.position = Vector2(52, 214)
-	card.size = Vector2(vs.x - 104.0, vs.y - 244.0)
+	card.position = Vector2(52, top)
+	card.size = Vector2(vs.x - 104.0, vs.y - top - 30.0)
 	ui.add_child(card)
 	var sc := ScrollContainer.new()
-	sc.position = card.position + Vector2(26, 24)
-	sc.size = card.size - Vector2(52, 40)
+	sc.position = card.position + Vector2(26, 22)
+	sc.size = card.size - Vector2(52, 38)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	ui.add_child(sc)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 14)
 	sc.add_child(box)
-	var q: int = clampi(int(data.quality), 0, PRESETS.size() - 1)
-	var aa: int = clampi(int(data.aa), -1, AA_NAMES.size() - 1)
 	head(box, "VIDEO")
-	row(box, "Quality preset", PRESETS[q], func(d: int): set_opt("quality", cyc(q, d, PRESETS.size())))
-	row(box, "Anti-aliasing", "Auto (" + AA_NAMES[[0, 1, 2, 3][q]] + ")" if aa < 0 else AA_NAMES[aa], func(d: int): set_opt("aa", cyc(aa, d, AA_NAMES.size() + 1) - 1))
-	row(box, "Show FPS", "On" if data.fps_show else "Off", func(d: int): set_opt("fps_show", not data.fps_show))
+	row(box, "Quality preset", row_text("Quality preset"), func(d: int): set_opt("quality", cyc(clampi(int(data.quality), 0, 3), d, PRESETS.size())))
+	row(box, "Anti-aliasing", row_text("Anti-aliasing"), func(d: int): set_opt("aa", cyc(clampi(int(data.aa), -1, 3) + 1, d, AA_NAMES.size() + 1) - 1))
+	row(box, "Show FPS", row_text("Show FPS"), func(_d: int): set_opt("fps_show", not data.fps_show))
 	head(box, "CONTROLS")
-	row(box, "Camera", CAM_MODES[data.cam], func(d: int): set_opt("cam", cyc(int(data.cam), d, CAM_MODES.size())))
+	row(box, "Camera", row_text("Camera"), func(d: int): set_opt("cam", cyc(clampi(int(data.cam), 0, CAM_MODES.size() - 1), d, CAM_MODES.size())))
 	head(box, "RACE")
-	row(box, "Map (rebuilds)", map_name(), func(d: int): change_map(d))
-	row(box, "Weather", WEATHER[data.weather], func(d: int): set_opt("weather", cyc(int(data.weather), d, WEATHER.size())))
-	row(box, "Time of day", TIMES[data.tod], func(d: int): set_opt("tod", cyc(int(data.tod), d, TIMES.size())))
-	row(box, "Rivals", LEVELS[data.level], func(d: int): set_opt("level", cyc(int(data.level), d, LEVELS.size())))
+	row(box, "Map (rebuilds)", row_text("Map (rebuilds)"), func(d: int): change_map(d))
+	row(box, "Weather", row_text("Weather"), func(d: int): set_opt("weather", cyc(clampi(int(data.weather), 0, 2), d, WEATHER.size())))
+	row(box, "Time of day", row_text("Time of day"), func(d: int): set_opt("tod", cyc(clampi(int(data.tod), 0, 2), d, TIMES.size())))
+	row(box, "Rivals", row_text("Rivals"), func(d: int): set_opt("level", cyc(clampi(int(data.level), 0, 2), d, LEVELS.size())))
 	head(box, "AUDIO")
 	slider(box, "Steering", "sens")
 	slider(box, "Sound", "sfx")
 	slider(box, "Music", "music")
+	back_button()
 
 # Change one option and rebuild the screen in place: same save path as change(),
 # but it comes back to Settings instead of dumping the player in the main menu.
@@ -578,7 +627,9 @@ func set_opt(key: String, value) -> void:
 	sanitize()
 	save()
 	apply_quality()
-	settings()
+	# Update the word, not the screen: rebuilding on every tap made the whole page
+	# flash, which reads as the game interrupting you.
+	refresh_rows()
 
 const PASTELS := [Color(0.78, 0.88, 1.0), Color(0.79, 0.94, 0.85), Color(1.0, 0.87, 0.78), Color(0.87, 0.83, 1.0), Color(0.98, 0.96, 0.9)]
 
@@ -662,6 +713,7 @@ func change(key: String, value) -> void:
 
 func screen(message: String) -> GridContainer:
 	mark("menu")
+	in_sub = false
 	get_tree().paused = false
 	confirm_reset = false
 	teardown()
@@ -676,8 +728,12 @@ func screen(message: String) -> GridContainer:
 	v.position = Vector2(60, 30)
 	v.add_theme_constant_override("separation", 8)
 	ui.add_child(v)
-	label(v, "PROJECT NITRO", 72).add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
-	label(v, "%sCredits %d" % [message, data.credits], 28)
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	# The title and this line are the whole header. It is measured, not guessed: the
+	# corner buttons and the cards below start under whatever this actually is.
+	var title := label(v, "PROJECT NITRO", 64 if vs.y < 800.0 else 78)
+	title.add_theme_color_override("font_color", Color(1.0, 0.65, 0.15))
+	label(v, "%sCredits %d   ·   v%s" % [message, data.credits, VER], 26)
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 14)
@@ -765,7 +821,7 @@ func profile() -> void:
 	award()
 	var g := screen("Profile. ")
 	var s: Dictionary = data.stats
-	button(g, "Back", show_menu)
+	back_button()
 	label(g, "Races %d  Wins %d\n%.1f km  Top %d km/h" % [s.races, s.wins, s.km, s.top], 24)
 	for goal in GOALS:
 		label(g, "%s %s (+%d)" % ["DONE" if goal[0] in data.done else "-", goal[1], goal[2]], 28)
@@ -778,7 +834,7 @@ func world_map() -> void:
 			mode = 3
 			start_a = 0.3 + i * PI / 2.0
 			start()).disabled = data.car not in data.owned
-	button(g, "Back", show_menu)
+	back_button()
 	var chart := Minimap.new()
 	chart.main = self
 	chart.position = Vector2(1000, 180)
@@ -800,7 +856,7 @@ func garage() -> void:
 		var lv := int(data.up[i][k])
 		var b := button(g, "%s %d/3%s" % [["Engine", "Tyres", "Nitro"][k], lv, "" if lv == 3 else ": %d" % (200 * (lv + 1))], upgrade.bind(k))
 		b.disabled = lv == 3 or data.credits < 200 * (lv + 1)
-	button(g, "Back", show_menu)
+	back_button()
 
 func upgrade(k: int) -> void:
 	var lv := int(data.up[data.car][k])
@@ -846,7 +902,7 @@ func pad(action: String, art: String, pos: Vector2, width := 170.0) -> TouchScre
 	# node and the shape by the scale would shrink the touch area by the square.
 	b.shape = RectangleShape2D.new()
 	b.shape.size = Vector2(tex.get_width(), tex.get_height()) * 1.12
-	b.position = pos - tex.get_size() * k * 0.5
+	b.position = fit(pos - tex.get_size() * k * 0.5, tex.get_size() * k)
 	b.action = action
 	b.passby_press = true
 	b.texture_normal = tex
@@ -864,7 +920,7 @@ func icon_button(art: String, action: Callable, at: Vector2, width: float) -> Te
 	b.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	b.custom_minimum_size = Vector2(width, width)
 	b.size = Vector2(width, width)
-	b.position = at
+	b.position = fit(at, Vector2(width, width))
 	b.modulate = Color(1, 1, 1, 0.92)
 	b.pressed.connect(action, CONNECT_DEFERRED)
 	b.button_down.connect(func(): b.modulate = Color(0.62, 0.8, 1.0, 1.0))
@@ -873,11 +929,19 @@ func icon_button(art: String, action: Callable, at: Vector2, width: float) -> Te
 	ui.add_child(b)
 	return b
 
+# Keep a rect inside the screen with a margin. The layout is already measured from the
+# corners, but a button that is off-screen cannot be pressed and cannot be seen, and
+# that is not a failure mode worth leaving to arithmetic on a device nobody has tested.
+func fit(at: Vector2, size: Vector2) -> Vector2:
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	var m := 6.0
+	return Vector2(clampf(at.x, m, maxf(m, vp.x - size.x - m)), clampf(at.y, m, maxf(m, vp.y - size.y - m)))
+
 func touch(action: String, text: String, pos: Vector2, size := Vector2(150, 130)) -> void:
 	var b := TouchScreenButton.new()
 	b.shape = RectangleShape2D.new()
 	b.shape.size = size
-	b.position = pos - size * 0.5
+	b.position = fit(pos - size * 0.5, size)
 	b.action = action
 	b.passby_press = true
 	var bg := ColorRect.new()
@@ -892,12 +956,12 @@ func touch(action: String, text: String, pos: Vector2, size := Vector2(150, 130)
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	ui.add_child(b)
 
-# The ignition button, the keyboard action and the auto-start all come through here
+# No button, no fixed engine-off state: this is now only the keyboard action (E) and
+# the way a test starts a car by hand.
 func ignite() -> void:
 	if not is_instance_valid(player) or player.engine or player.crank > 0.0: return
 	player.start_engine()
 	sound.shot("beep")
-	ign_wait = 0.0
 
 func recover() -> void:
 	if not is_instance_valid(player) or not racing: return
@@ -963,9 +1027,9 @@ func start() -> void:
 	ghost.hide()
 	if mode == 3 and start_a >= 0.0: player.place(start_a, 0.0)
 	time = -3.0
+	for c in cars: c.engine = true
 	cam_mode = clampi(int(data.cam), 0, CAM_MODES.size() - 1)
 	orbit = 0.0
-	ign_wait = 0.0
 	racing = true
 	finished = false
 	marker.visible = mode != 2 and mode != 3
@@ -1028,7 +1092,7 @@ func start() -> void:
 	ui.add_child(bar)
 	map = Minimap.new()
 	map.main = self
-	map.position = Vector2(s.x - 196.0, 104.0)
+	map.position = fit(Vector2(s.x - 196.0, 104.0), Vector2(156.0, 156.0))
 	map.scale = Vector2(0.8, 0.8)
 	ui.add_child(map)
 	# Thumbs live in the bottom corners, and every position is measured from a corner
@@ -1059,38 +1123,28 @@ func start() -> void:
 	pad("reset", "reset", Vector2(m + ic * 0.5, 134.0 + ic * 2.6), ic)
 	menu_btn = icon_button("menu", show_menu, Vector2(w - m - ic, 8.0), ic)
 	pause_btn = icon_button("pause", func(): get_tree().paused = not get_tree().paused, Vector2(w - m - ic * 2.2, 8.0), ic)
-	# The ignition sits in the lower middle, above the HUD text but out of both thumbs
-	var ign_size: float = clampf(r * 1.2, 64.0, 104.0)
-	ign = icon_button("engine", ignite, Vector2(w * 0.5 - ign_size * 0.5, h * 0.66), ign_size)
-	ign_tag = label(ui, "START", 26)
-	ign_tag.position = Vector2(w * 0.5 - 90.0, h * 0.66 + ign_size)
-	ign_tag.size = Vector2(180, 30)
-	ign_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ign.visible = not player.engine
-	ign_tag.visible = not player.engine
 
 func progress(c) -> float:
 	var t: Vector3 = world.track_point(TAU * (c.passed % CPS) / CPS)
 	return c.passed * 1000.0 - Vector2(c.position.x - t.x, c.position.z - t.z).length()
 
+# Android's back gesture and the Escape key. From a sub-screen it goes back to the
+# menu, from a race it opens the menu, and from the menu it does nothing rather than
+# quitting the game out from under someone who brushed the gesture.
+func _input(event: InputEvent) -> void:
+	if not event.is_action_pressed("ui_cancel"): return
+	if in_sub: show_menu()
+	elif racing: show_menu()
+	get_viewport().set_input_as_handled()
+
 func _physics_process(dt: float) -> void:
 	if not racing: return
 	time += dt
-	# The lights do not count down until the engine is running. Holding the start
-	# line is what makes pressing the ignition mean anything, and the fifteen-second
-	# fallback means a player who never finds the button still gets to race.
-	if time < 0.0 and is_instance_valid(player) and not player.engine:
-		time = -3.0
-		ign_wait += dt
-		# Pressing the throttle is also a way to start: a player who does not read
-		# the button should drive, not sit on the line. Two seconds covers someone
-		# who is looking for the ignition instead.
-		if ign_wait > 2.0 or Input.is_action_pressed("gas"): player.start_engine()
-		# And it must never be possible to sit here: if the starter has been cranking
-		# for a second, finish it, and if the engine is somehow still off after six
-		# seconds, switch it on. Being stuck on the line is worse than a missing beat.
-		if player.crank > 0.0 and ign_wait > 1.0: player.engine = true
-		if ign_wait > 6.0: player.engine = true
+	# There is no ignition any more. The engine is on from the start of the race, the
+	# countdown runs itself, and nothing about driving depends on finding a button
+	# first: "press START before the car will move" was a deadlock in three releases
+	# and it gated the nitro boost, which is why nitro looked broken too.
+	if is_instance_valid(player) and not player.engine: player.engine = true
 	if Input.is_action_just_pressed("start_engine"): ignite()
 	if Input.is_action_just_pressed("camera"): cycle_cam()
 	# The reset button was drawn from the start and never connected to anything. It is
@@ -1134,8 +1188,6 @@ func _physics_process(dt: float) -> void:
 	big.text = str(ceili(-time)) if time < 0.0 else ("GO" if time < 1.0 else "")
 	if is_instance_valid(player) and not player.engine:
 		big.text = "START THE ENGINE" if player.crank <= 0.0 else "IGNITION"
-	if is_instance_valid(ign): ign.visible = not player.engine
-	if is_instance_valid(ign_tag): ign_tag.visible = not player.engine
 	# The nitro pad fades out as the bottle empties: the button was "not working"
 	# because nothing on screen said the bottle was dry.
 	if is_instance_valid(pad_nitro):
@@ -1198,8 +1250,7 @@ func _physics_process(dt: float) -> void:
 	if mode >= 5: goal = "%s %d/%d   time left %d" % ["Flag" if mode == 5 else "Parcel stop", leg, targets.size(), ceili(remaining)]
 	if is_instance_valid(big_speed): big_speed.text = "%d" % int(kmh)
 	if is_instance_valid(gear_tag): gear_tag.text = "gear N" if absf(v_signed) < 1.0 else "gear %d" % gear
-	var engine_state: String = "" if player.engine else "   ENGINE OFF"
-	info.text = "%d km/h   gear %d   %d rpm%s\n%s\n%s" % [kmh, gear, rpm, engine_state, goal, status + "   car %d%%" % player.health]
+	info.text = "%d km/h   gear %d   %d rpm\n%s\n%s" % [kmh, gear, rpm, goal, status + "   car %d%%" % player.health]
 	bar.value = player.nitro
 	map.queue_redraw()
 	sound.loop("engine", player.engine, 0.7 + rpm / 4000.0 + gear * 0.08)

@@ -24,7 +24,6 @@ respond to a mouse click because touch-from-mouse emulation is enabled):
 
 | Action | Key | Button |
 |---|---|---|
-| Start the engine | E | START ENGINE |
 | Accelerate | Up arrow | GAS |
 | Brake / reverse | Down arrow | BRAKE |
 | Steer | Left / Right arrow | LEFT / RIGHT |
@@ -33,9 +32,9 @@ respond to a mouse click because touch-from-mouse emulation is enabled):
 | Cycle the camera | C | CAM |
 | Reset the car | R | RESET |
 
-The engine is a button, not a cutscene: the start lights hold until it is running, the
-throttle starts it as well, and an unattended start after eight seconds means nobody is
-stranded. Holding the throttle on the line always works.
+The engine is running from the moment the lights go green: there is no ignition button
+and nothing to press before the car will move. (E still starts the engine by hand, which
+is what the automated tests use, but nothing in the game requires it.)
 
 The actions are declared in **Project Settings → Input Map**, so they can be rebound or
 mapped to a gamepad without touching code. `main.gd` only supplies the default keys

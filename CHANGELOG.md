@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.6
+
+The build where the boost and the back button work.
+
+**Nitro, properly this time.** The boost only ever multiplied `engine_force`, and the
+car is a `VehicleBody3D`: asking for twice the torque mostly spins the wheels, so the
+tyres were free to refuse the whole thing and refusing it looks exactly like a dead
+button. Nitro now applies its push straight to the body (15 m/s² for as long as it is
+held, up to 1.35× top speed), still doubles the engine force, only drains while it is
+actually pushing, and `tests/nitro.gd` drives the real car with the throttle off and
+insists the bottle moves it on its own.
+
+**The ignition is gone.** "Press START or nothing happens" was a deadlock in three
+releases, it hid the throttle behind a button, and nitro could not fire while the engine
+was off — which is the *other* reason nitro looked broken. The engine now runs from the
+start of the race, the countdown runs itself, and the button, the label and the
+"ENGINE OFF" text are all removed.
+
+**A settings screen you can leave.** "Back" used to sit in the header grid with the clay
+card starting thirteen pixels below it, so the card covered it. There is now one corner
+Back button, added last, on top of everything, positioned from the viewport — and the
+Android back gesture and Escape work too, from any sub-screen or from a race. Tapping a
+row also no longer rebuilds the whole page (that flash looked like the game
+interrupting); it updates the one word that changed.
+
+**Safe mode, again.** The flag still cleared itself on reaching the menu, but the
+*quality preset* on an existing save was still the old build's, so the world stayed
+lite. Saving a version number now re-decides it once on upgrade. The menu prints the
+version, so "which build am I actually running" is answerable from the game.
+
+**Graphics, including on the cheap preset**
+- A fake contact shadow under every car: one soft dark blob on the ground, on at every
+  preset. Nothing else sits a car on the road like this does, and it matters most at the
+  bottom preset, where the sun casts no shadows at all.
+- Terrain detail and sky clouds are on at *every* preset, not just the top two: one
+  extra texture sample each, and without them the world is a painted carpet.
+- The tunnel is now two draw calls instead of fifty-six (42 rock blocks and 14 lamps
+  merged into two meshes; one collision box per block as before).
+- The bridge, the road lighting and the barrier skirts from 1.5 stay.
+
+**Optimisation, more of it**
+- Terrain chunks more than 70 m from the road no longer cast shadows, and the far LOD
+  copy never does: that is a second draw of the same geometry per cascade.
+- Trees, city blocks and the skyline are out of the shadow map (they are all beyond its
+  distance on a phone anyway).
+- The lite world skips the far LOD mesh entirely: half the terrain objects and half the
+  terrain memory, in exchange for full detail at distance.
+- Every pad and corner button is clamped into the visible rect after it is positioned,
+  so no arithmetic error can ever put a control off-screen again.
+
 ## 1.5
 
 The build where the screen stops lying about what the game is.

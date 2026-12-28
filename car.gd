@@ -19,7 +19,11 @@ var impact := 0.0
 var last_v := Vector3.ZERO
 var slip := 0.0
 var wet := 1.0
+const BOOST_PULL := 20.0 # m/s^2 of extra acceleration while nitro is held
 var drain := 0.24
+# The fake contact shadow lives beside the car, not inside it (see contact_shadow)
+var shadow: MeshInstance3D
+var shadow_mat: StandardMaterial3D
 # Ignition: the car does not pull until it has been started. crank counts down the
 # few tenths of a second the starter motor turns, which is the beat the engine
 # sound starts on.
@@ -116,6 +120,8 @@ func setup(i: int, w, tint := Color.TRANSPARENT, up: Array = [0, 0, 0]) -> void:
 	col.shape.size = Vector3(s.x, 0.6, s.z)
 	col.position.y = 0.4
 	add_child(col)
+	contact_shadow(s)
+
 	var half := s.z / 2.0
 	half_len = half
 	var k: float = s.y / 1.1
@@ -346,6 +352,53 @@ func show_beams(on: bool, strength := 0.16, span := 15.0) -> void:
 		cone.height = span
 		b.position.z = -half_len - span * 0.5
 
+# A soft dark blob on the ground under the car. It is one transparent quad and it does
+# more to sit the car on the road than any other single object in the scene: without it
+# the car looks pasted onto the terrain, especially on the low preset where the sun
+# casts no shadows at all. It lives on the car's parent, not on the car, because a
+# child of a rolling rigid body rolls with it.
+func contact_shadow(s: Vector3) -> void:
+	var parent := get_parent()
+	if parent == null: return
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0, 0, 0, 0.75))
+	grad.set_color(1, Color(0, 0, 0, 0.0))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 64
+	tex.height = 64
+	shadow_mat = StandardMaterial3D.new()
+	shadow_mat.albedo_texture = tex
+	shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var quad := QuadMesh.new()
+	quad.size = Vector2(s.x * 1.5, s.z * 1.15)
+	shadow = MeshInstance3D.new()
+	shadow.mesh = quad
+	shadow.material_override = shadow_mat
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Flat on the ground: the quad faces +Z out of the box, so tip it a quarter turn
+	shadow.basis = Basis(Vector3.RIGHT, -PI * 0.5)
+	shadow.top_level = true
+	parent.add_child(shadow)
+	update_shadow()
+
+func update_shadow() -> void:
+	if not is_instance_valid(shadow) or world == null: return
+	var p := global_position
+	var g: float = world.height(p.x, p.z) + 0.07
+	shadow.global_position = Vector3(p.x, g, p.z)
+	# Fade out as the car leaves the ground, and shrink a little with height
+	var lift: float = clampf(1.0 - (p.y - g) / 3.5, 0.0, 1.0)
+	shadow.visible = lift > 0.05
+	shadow.scale = Vector3.ONE * (1.0 - (1.0 - lift) * 0.35)
+	shadow_mat.albedo_color = Color(1, 1, 1, lift)
+
 func place(a: float, lane: float) -> void:
 	var p: Vector3 = world.track_point(a)
 	var t: Vector3 = world.track_point(a + 0.02) - p
@@ -368,6 +421,7 @@ func _physics_process(dt: float) -> void:
 		if crank <= 0.0:
 			crank = 0.0
 			engine = true
+	update_shadow()
 	if freeze: return
 	var pos := global_position
 	var v := linear_velocity.dot(global_basis.z)
@@ -421,10 +475,28 @@ func _physics_process(dt: float) -> void:
 	# The bottle only empties while it is actually pushing: holding the button with the
 	# engine off, or at terminal speed, used to drain it and give nothing back, which
 	# reads as a button that does not work.
-	var pushing: bool = boost and running and v < cfg.top * 1.3
+	var pushing: bool = boost and absf(v) < cfg.top * 1.35
 	nitro = clampf(nitro + dt * (-drain if pushing else 0.1), 0.0, 1.0)
 	engine_force = (gas * force if v < cfg.top else 0.0) if running else 0.0
-	if pushing: engine_force = force * 2.0
+	if pushing:
+		engine_force = force * 3.0
+		# Engine force alone is only ever a request: a VehicleBody3D puts it through the
+		# tyres, and the tyres are allowed to refuse it. The boost is also a force on
+		# the body, applied through the physics server rather than by writing
+		# linear_velocity, because the wheel solver runs after this function and a
+		# hand-written velocity was being overwritten in the same step.
+		var flat := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+		var dir: Vector3
+		if flat.length() > 3.0:
+			dir = flat.normalized()
+		else:
+			# Standing still: push the way the circuit goes. Guessing which way the
+			# model's nose points is what made this push backwards into the engine.
+			var ang: float = atan2(global_position.z, global_position.x)
+			dir = world.track_point(ang + 0.02) - world.track_point(ang)
+			dir.y = 0.0
+			dir = dir.normalized()
+		apply_central_force(dir * mass * BOOST_PULL)
 	brake = 0.0
 	if running and back:
 		# Brakes are a pedal, not a switch: they bite hard above walking pace and
