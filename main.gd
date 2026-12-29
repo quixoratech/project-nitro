@@ -28,7 +28,7 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
-const VER := "1.11"
+const VER := "1.12"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 const DIAG := "user://diag.txt"
@@ -110,6 +110,9 @@ const SCALE_RATE := 2.5
 const SCALE_MAX_CHANGES := 10
 var scale_t := 0.0
 var scale_changes := 0
+var atlas_size := 0
+var race_probe: ReflectionProbe = null
+var race_probe_at = null
 var fail_scale := 1.0
 # A seam for the tests: a headless runner cannot really run at four frames a second,
 # and the rescue path is the one thing that has to be known to work on a device that
@@ -159,6 +162,10 @@ func mark(s: String) -> void:
 	stage = s
 	var f := FileAccess.open(STAGE, FileAccess.WRITE)
 	if f: f.store_string(s)
+	# Keep the report in step with the stage. If the process dies inside a race, the
+	# next launch shows which step it was on instead of "the last run stopped while
+	# loading", which is true but useless.
+	write_diag()
 var time := 0.0
 
 # Everything about this device that decides whether the game will run, in one string.
@@ -493,7 +500,7 @@ func apply_quality() -> void:
 	# Low renders 3D at 55% of the screen and lets the UI stay sharp: on a 720p phone
 	# that is the difference between 30 and 45 frames, and the car is the only object
 	# close enough for anyone to notice the softening.
-	vp.scaling_3d_scale = [0.68, 0.8, 0.92, 1.0][q]
+	var want_scale: float = [0.68, 0.8, 0.92, 1.0][q]
 	# A phone never renders the 3D at native resolution, whatever the preset says: on a
 	# 1080p panel that is four times the fill rate for a difference nobody can see on a
 	# six-inch screen. This has to happen before scale_ceiling is read, or the dynamic
@@ -505,9 +512,13 @@ func apply_quality() -> void:
 	# scale is whatever fits inside it, so a high-resolution phone stops paying for
 	# pixels it cannot show while a cheap 720p phone still gets all of its own.
 	if mobile:
-		vp.scaling_3d_scale = minf(vp.scaling_3d_scale, pixel_scale(get_viewport().get_visible_rect().size, q, weak))
-	elif weak: vp.scaling_3d_scale = minf(vp.scaling_3d_scale, [0.68, 0.8, 0.88, 0.95][q])
-	scale_ceiling = vp.scaling_3d_scale
+		want_scale = minf(want_scale, pixel_scale(get_viewport().get_visible_rect().size, q, weak))
+	elif weak: want_scale = minf(want_scale, [0.68, 0.8, 0.88, 0.95][q])
+	# Assigning this reallocates the 3D framebuffer, and apply_quality() is called at
+	# race start as well as from Settings. So it is only written when it differs: a
+	# reallocation in the frame that also builds four cars is not free on any driver.
+	if not is_equal_approx(vp.scaling_3d_scale, want_scale): vp.scaling_3d_scale = want_scale
+	scale_ceiling = want_scale
 	# The cap is a ceiling, not a target: a device that can only hold 40 still runs at
 	# 40. Capping a phone at 30 because it picked the bottom preset made a game that was
 	# perfectly capable of 60 feel broken, and "60 fps" is what was asked for.
@@ -567,7 +578,10 @@ func apply_quality() -> void:
 		# is 67 MB — most of what this game keeps resident — plus the bandwidth to fill
 		# it every frame, on a device with 2 GB of memory in total. A phone gets 2048
 		# from Medium up and 1024 at Low, whatever the preset says it looks like.
-		RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 2048, 2048][q], false)
+		var atlas: int = [1024, 2048, 2048, 2048][q]
+		if atlas != atlas_size:
+			atlas_size = atlas
+			RenderingServer.directional_shadow_atlas_set_size(atlas, false)
 		# The soft-shadow filter is 25 texture taps per shadowed pixel at SOFT_HIGH. It
 		# was turned up for Ultra in 1.9 without a phone to try it on, which was a guess;
 		# a phone keeps Godot's default and only a desktop pays for the top filter.
@@ -814,6 +828,8 @@ func teardown() -> void:
 			c.queue_free()
 	cars = []
 	player = null
+	race_probe = null
+	race_probe_at = null
 	ghost.hide()
 
 # The report on screen. A phone has no log and no file manager, and "it crashed" is not
@@ -1194,12 +1210,26 @@ func start() -> void:
 			# A single cube bake, not a per-frame render: cheap enough to keep on a
 			# phone once it has been tuned up to High, and it is what stops the paint
 			# looking like flat plastic.
-			probe.visible = not safe and int(data.quality) >= 2
-			c.add_child(probe)
+			# A phone gets one only after it has proved it can hold 55 fps, and the bake
+			# is deferred past race start: a cubemap of the whole valley in the same
+			# frame as four cars, the HUD and eight touch pads is the most expensive
+			# frame this game has, and on a mobile driver it is also the first cube
+			# allocation of the session.
+			# A phone gets one only after it has proved it can hold 55 fps, and it is not
+			# added to the tree here at all: adding a ReflectionProbe is what bakes it —
+			# six faces of the whole valley in one frame — and this is the frame that
+			# also builds four cars, the HUD and eight touch pads. It joins the car
+			# during the countdown instead, where a frame costs nothing.
+			probe.visible = not safe and int(data.quality) >= 2 and (not mobile or proven)
+			if probe.visible:
+				race_probe = probe
+				race_probe_at = c
 		c.freeze = true
 		cars.append(c)
 	player = cars[0]
+	mark("race: cars")
 	apply_quality()
+	mark("race: effects")
 	rec = []
 	ghost_path = []
 	if mode == 1 and FileAccess.file_exists(GHOST):
@@ -1230,6 +1260,7 @@ func start() -> void:
 	var s := get_viewport().get_visible_rect().size
 	info = label(ui, "", 30)
 	info.position = Vector2(24, 16)
+	mark("race: hud")
 	big = label(ui, "", 130)
 	big.size = s
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1303,6 +1334,7 @@ func start() -> void:
 	cam_tag.position = Vector2(m + 2.0, 134.0 + ic + 2.0)
 	pad("reset", "reset", Vector2(m + ic * 0.5, 134.0 + ic * 2.6), ic)
 	menu_btn = icon_button("menu", show_menu, Vector2(w - m - ic, 8.0), ic)
+	mark("race: pads")
 	pause_btn = icon_button("pause", func(): get_tree().paused = not get_tree().paused, Vector2(w - m - ic * 2.2, 8.0), ic)
 
 func progress(c) -> float:
@@ -1333,6 +1365,11 @@ func _physics_process(dt: float) -> void:
 	if Input.is_action_just_pressed("reset"): recover()
 	if mode == 1 and time >= 0.0: replay()
 	if time > 10.0: mark("racing fine")
+	# The reflection bake, half a second into the countdown, where a frame is free.
+	if is_instance_valid(race_probe) and time > -2.4:
+		if is_instance_valid(race_probe_at): race_probe_at.add_child(race_probe)
+		race_probe = null
+		race_probe_at = null
 	var place := 1
 	var player_prog := progress(player)
 	for c in cars:

@@ -85,3 +85,10 @@ diagnosis: no phone, no GPU, no driver. The crash itself — whatever Android sa
 reproducible here either; 1.11 removes the two things in this codebase that can plausibly
 crash a mobile GLES driver (framebuffer reallocations in a loop, and bloom on a device
 that has not proved it can draw it) and adds the report that will name the next one.
+## Version 1.12
+`rescue.gd` also checks that a second `apply_quality()` with nothing changed neither moves
+the render scale nor reallocates the shadow atlas (2048 at Ultra on a phone).
+
+Not covered: the crash. The step marks and the device report exist precisely because this
+cannot be reproduced without the device; the next report will contain the stage name, the
+GPU and the renderer.

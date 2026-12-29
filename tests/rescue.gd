@@ -114,6 +114,19 @@ func pixel_budget() -> void:
 				fail("%dx%d preset %d poor=%s renders %.2f MP" % [1440, 3200, q, poor, px / 1e6])
 			if s <= 0.0 or s > 1.0:
 				fail("preset %d poor=%s gives a scale of %.2f" % [q, poor, s])
+	# apply_quality() runs at race start as well as from Settings, and both things it
+	# touches below are allocations: the 3D framebuffer and the shadow atlas. A second
+	# call with nothing changed must not touch either.
+	var was_mobile: bool = m.mobile
+	m.mobile = true
+	m.data.quality = 3
+	m.apply_quality()
+	var s1: float = m.get_viewport().scaling_3d_scale
+	m.apply_quality()
+	if not is_equal_approx(s1, m.get_viewport().scaling_3d_scale): fail("a second apply_quality moved the render scale")
+	if int(m.atlas_size) != 2048: fail("the shadow atlas at Ultra is %d, expected 2048" % int(m.atlas_size))
+	m.mobile = was_mobile
+	m.apply_quality()
 	# A 720p phone should still reach full resolution at the top preset
 	var small: float = m.pixel_scale(Vector2(720, 1280), 3, false)
 	print("pixel scale: 1440p ultra=%.2f, 1080p ultra=%.2f, 720p ultra=%.2f" % [m.pixel_scale(Vector2(1440, 3200), 3, false), m.pixel_scale(Vector2(1080, 2400), 3, false), small])

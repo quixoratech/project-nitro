@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.12
+
+**Race start was the most expensive frame in the game, and it was also the frame that
+crashed.** Everything the previous two releases fixed was about the race running; this is
+about the moment it begins.
+
+**The reflection probe baked inside the race-start frame.** A `ReflectionProbe` with
+`UPDATE_ONCE` renders a cubemap of the whole valley — six faces, in one frame — and it was
+created and baked in the same frame as four cars, the HUD, eight touch pads and
+`apply_quality()`. It is now created disabled, unbaked, and baked half a second into the
+countdown when a frame costs nothing. On a phone it is not created at all until the device
+has proved it can hold 55 fps.
+
+**`apply_quality()` no longer reallocates what it is not changing.** It is called at race
+start as well as from Settings, and each call used to rewrite `scaling_3d_scale` (a 3D
+framebuffer reallocation) and the directional shadow atlas (a new 16–67 MB texture), even
+when the values were identical. Both are now written only when they differ.
+
+**A crash inside a race now names its step.** `mark()` refreshes `user://diag.txt` as well
+as the stage file, and race start is marked in four steps — `race: cars`, `race: effects`,
+`race: hud`, `race: pads`. If the process dies at race start, the next launch's recovery
+screen shows which of the four it was, on which GPU, at which renderer, with a button that
+copies the whole report.
+
 ## 1.11
 
 **A crash is a bug, and Ultra is the player's choice.**
