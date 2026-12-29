@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.13
+
+**The city was standing on the road.** The placement code compared a building's *centre*
+with the road's centreline and accepted anything fifteen metres away. A thirty-metre tower
+fifteen metres from the centreline has a third of itself over the racing line, which is
+what the screenshots show: a street of towers growing out of the tarmac. Clearance is now
+half the footprint, measured to the road, plus the road itself plus a footway — and the
+closest building the placement actually produced is asserted by a test (`tests/world_rules.gd`),
+so it cannot silently come back.
+
+**Shortcut link roads are roads now.** They were one flat quad lying on the terrain: a dark
+smear with a hard edge, floating where the ground fell away. They are laid out like the
+ring road — asphalt that follows the ground under it, a white edge line down each side and
+a dashed centre.
+
+**Trees are trees.** The pine was four cones with the top one painted white, which reads
+as a placeholder — a white triangle on a stick. It is now a trunk you can see and six
+skirts that darken towards the ground and lighten at the tip. The broadleaf has a proper
+crown, and there is a fourth kind of thing in the scatter — low shrubs — so the verge has
+three depths instead of one repeated silhouette. One extra MultiMesh, one extra draw call.
+
+**The end of a race is a page, not a menu.** Crossing the line used to open the main menu
+with a sentence in front of it. There is now a results card over the track: victory or
+defeat, your position out of the field, the time, your best, the credits — the card grows
+from 82% with an overshoot, slides up, and a win throws twenty-two tweened squares of clay.
+A loss shakes once and stays still. Two buttons: race again, or the menu.
+
+**More clay.** Every panel and button now has a light rim all the way round over a deeper
+shadow, and every card has a broad sheen across its top third. It is two style-box
+properties and one extra rounded rect per card, and it is the difference between a rounded
+rectangle and a soft lump of clay under a lamp.
+
+**For the phone that reported 13 fps.** The rescue floor triggered below 12 fps, which a
+device sitting at 13 or 14 never reached — it existed for exactly that device and could not
+see it. It triggers below 18 now, and a preset change resets the governor's ration of
+render-scale moves, so a device that spends its ten changes at Ultra still has moves left
+at High. A 2 GB device also skips FXAA (a full-screen pass on top of a render scale that is
+already soft) and builds the lite world at every preset. Nothing was taken away: the pixel
+budget and the resolution ladder still do the work, and every effect is still on.
+
 ## 1.12
 
 **Race start was the most expensive frame in the game, and it was also the frame that

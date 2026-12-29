@@ -563,13 +563,27 @@ static func prop(kind: int) -> ArrayMesh:
 		rock(st, Vector3(0, 0.75, 0), Vector3(1.9, 1.35, 1.6), 3)
 		rock(st, Vector3(1.55, 0.3, 0.65), Vector3(0.85, 0.62, 0.75), 7)
 		rock(st, Vector3(-1.2, 0.2, -0.8), Vector3(0.6, 0.45, 0.55), 11)
+	elif kind == 1:
+		# A pine is a trunk you can see and a stack of slowly narrowing skirts. The old
+		# one was four cones with the top painted white, which on a green mountainside
+		# reads as a placeholder: a white triangle on a stick. Six skirts, darker at the
+		# bottom and lighter at the tip, is what makes the silhouette a tree.
+		cone(st, 0.0, 2.4, 0.26, Color(0.19, 0.11, 0.06))
+		for k in 6:
+			var y0: float = 1.15 + k * 1.22
+			var r: float = 2.35 - k * 0.33
+			var tint: Color = Color(0.028, 0.095, 0.05).lerp(Color(0.09, 0.26, 0.12), k / 5.0)
+			cone(st, y0, y0 + 2.15 - k * 0.13, r, tint)
+	elif kind == 2:
+		cone(st, 0.0, 3.6, 0.3, Color(0.22, 0.13, 0.07))
+		for p in [Vector3(0, 4.0, 0), Vector3(1.35, 3.3, 0.4), Vector3(-1.2, 3.5, -0.5), Vector3(0.3, 4.9, -0.25), Vector3(-0.5, 4.4, 0.9), Vector3(0.6, 5.3, 0.2)]:
+			var tone: Color = Color(0.06, 0.18, 0.035) if p.y < 4.6 else Color(0.1, 0.26, 0.05)
+			blob(st, p, Vector3(1.45, 1.2, 1.45), tone, 0.85, int(p.x * 7.0) + int(p.y * 3.0) + 11)
 	else:
-		cone(st, 0.0, 2.6, 0.28, Color(0.16, 0.09, 0.05))
-		if kind == 1:
-			for k in 4: cone(st, 1.2 + k * 1.15, 3.6 + k * 1.15, 2.1 - k * 0.4, Color(0.035, 0.13, 0.08) if k < 3 else Color(0.55, 0.62, 0.66))
-		else:
-			for p in [Vector3(0, 3.6, 0), Vector3(1.1, 3.0, 0.3), Vector3(-1.0, 3.2, -0.4), Vector3(0.2, 4.5, -0.2)]:
-				blob(st, p, Vector3(1.5, 1.25, 1.5), Color(0.07, 0.2, 0.035), 0.8, int(p.x * 7.0) + 11)
+		# Anything else is the low shrub that fills the gaps between the trees.
+		cone(st, 0.0, 1.0, 0.2, Color(0.2, 0.12, 0.06))
+		for p in [Vector3(0, 1.2, 0), Vector3(0.6, 0.85, 0.25), Vector3(-0.55, 0.95, -0.2)]:
+			blob(st, p, Vector3(0.85, 0.7, 0.85), Color(0.07, 0.19, 0.04), 0.75, int(p.x * 9.0) + 5)
 	return st.commit()
 
 static func soft(c: Color, add := false) -> StandardMaterial3D:

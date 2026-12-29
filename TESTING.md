@@ -78,6 +78,7 @@ Screenshots go to `user://shots/`.
 | `roads.gd` | both cross-country roads driven end to end, world map |
 | `perf.gd` | draw calls and triangles at the start line on Low |
 | `stress.gd` | all modes, presets, weathers, garage, water, impacts, safe mode |
+| `world_rules.gd` | the closest building the city placement actually produced must be clear of the racing line by half its footprint plus the road; the victory and defeat pages are built and must leave two buttons and a startable race |
 | `rescue.gd` | the pixel budget arithmetic for 720p, 1080p and 1440p screens; a stubbed 4 fps run that has to end at the rescue floor (half resolution, no shadows, no bloom, no grading, no FXAA) and then let go after 8 s at 60 fps; and that 20 fps costs resolution before it costs the preset |
 | `budget.gd` | draw items, distinct meshes and materials, nodes, bodies and shapes at Low, Medium and Ultra, plus engine-reported script time; fails if any of those grow past the measured budget |
 | `ground.gd` | a ray dropped across the built map finds ground where the terrain function says it is, a car settles at nine mid-map points without falling through, and no boulder sits inside 18 m of the road |

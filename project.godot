@@ -8,7 +8,7 @@ config_version=5
 [application]
 
 config/name="Project Nitro"
-config/version="1.12"
+config/version="1.13"
 config/icon="res://icon.png"
 run/main_scene="res://boot.tscn"
 ; No engine splash. It is a colour flash and then the game's own first frame; the

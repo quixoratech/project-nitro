@@ -59,6 +59,10 @@ var sand_col := Color(0.38, 0.29, 0.2)
 # and applied when the facade material is first made.
 var night := 0.25
 var with_city := true
+# The closest any building came to the racing line. tests/world_rules.gd reads this:
+# a city that is 9 m from the centre of the road is a city on the road.
+var city_min_clearance := 9999.0
+var city_blocks := 0
 var trees_per := 9
 var grass_count := 2400
 # False on the bottom preset: grass is 1,200 little meshes of fill rate for a detail
@@ -269,35 +273,48 @@ func scatter() -> void:
 	rng.seed = 3
 	var body := StaticBody3D.new()
 	add_child(body)
-	var meshes: Array = [null, null, null]
-	for k in 3: meshes[k] = Look.prop(k)
-	for r in 3:
+	var meshes: Array = [null, null, null, null]
+	for k in 4: meshes[k] = Look.prop(k)
+	# Four kinds of thing at four distances: boulders and shrubs near the road where
+	# they read as detail, pines and broadleaves further out where they build the
+	# skyline. One MultiMesh each, so the extra kind costs one draw call and the
+	# mountain gets a treeline instead of a row of identical triangles.
+	var counts: Array[int] = [76, 78, 54, 70]
+	if lite: counts = [52, 54, 36, 44]
+	for r in 4:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
 		mm.mesh = meshes[r]
-		mm.instance_count = 80
-		for n in 80:
-			var a := (r + n / 80.0) * TAU / 4.0
+		mm.instance_count = counts[r]
+		for n in counts[r]:
+			var a := (r + n / float(counts[r])) * TAU / 4.0
 			# Away from the road, not beside it: a 2.6 m boulder 6 m off the tarmac is
 			# something you drive into at speed in the dark, which is what the report
 			# was. Rotation of the whole instance hides that every rock is one mesh.
-			var rad := track_r(a) + (1.0 if n % 2 else -1.0) * rng.randf_range(19.0, 46.0)
+			# Trees stand further back than rocks: a 7 m pine 19 m from the racing line
+			# is a wall you clip at speed, a boulder 19 m away is scenery.
+			var band: Vector2 = Vector2(19.0, 46.0) if r < 2 else Vector2(26.0, 74.0)
+			var rad := track_r(a) + (1.0 if n % 2 else -1.0) * rng.randf_range(band.x, band.y)
 			var p := Vector3(cos(a) * rad, 0, sin(a) * rad)
-			var h: float = [2.0, 6.0, 6.0][r]
+			var h: float = [2.0, 7.6, 5.4, 1.3][r]
 			p.y = height(p.x, p.z) - 0.2
 			if rad < track_r(a) and (side_dist(Vector2(p.x, p.z), ENDS[0]) < 12.0 or side_dist(Vector2(p.x, p.z), ENDS[1]) < 12.0): p.y = -100.0
 			var turn := Basis(Vector3.UP, rng.randf() * TAU)
-			var scl := rng.randf_range(0.75, 1.35) if r == 0 else rng.randf_range(0.85, 1.2)
+			var scl := rng.randf_range(0.75, 1.35) if r == 0 else rng.randf_range(0.75, 1.45)
 			var xf := Transform3D(turn.scaled(Vector3(scl, scl, scl)), p)
 			mm.set_instance_transform(n, xf)
 			mm.set_instance_color(n, Color.WHITE * rng.randf_range(0.78, 1.22))
 			# The collision matches the rock instead of being one fixed box
-			var w: float = (1.9 if r == 0 else 1.5) * scl
-			solid(body, Transform3D(turn, p + Vector3.UP * h * scl * 0.45), Vector3(w, h * scl * 0.9, w))
+			# A shrub is not something worth stopping a car for, and a box round a
+			# 1 m bush is a fence in the grass.
+			if r != 3:
+				var w: float = (1.9 if r == 0 else 1.1) * scl
+				solid(body, Transform3D(turn, p + Vector3.UP * h * scl * 0.45), Vector3(w, h * scl * 0.9, w))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.material_override = Look.stone() if r == 0 else Look.foliage()
+		mmi.visibility_range_end = 320.0 if r < 2 else 420.0
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
 
@@ -333,6 +350,14 @@ func city() -> void:
 			var rad: float = track_r(a) + (rng.randf_range(20.0, 105.0) if out else -rng.randf_range(24.0, 130.0))
 			if absf(rad - track_r(a)) < 15.0 or rad < 40.0: continue
 			var p := Vector3(cos(a) * rad, 0.0, sin(a) * rad)
+			# A building is a box and the road is a ribbon. The old test compared the
+			# building's *centre* with the centreline and accepted anything 15 m away,
+			# so a 30 m tower could stand with a third of itself over the racing line —
+			# which is exactly what it did. Clearance is half the footprint plus the
+			# road half-width plus a footway, measured to the road itself.
+			var reach: float = maxf(box.size.x, box.size.z) * 0.55 + 13.0
+			if road_dist(p) < reach: continue
+			if road_dist(p) < city_min_clearance: city_min_clearance = road_dist(p)
 			p.y = height(p.x, p.z) - 0.6
 			var xf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p)
 			mm.set_instance_transform(placed, xf)
@@ -345,6 +370,7 @@ func city() -> void:
 			if rng.randf() < 0.7:
 				tops.append(Transform3D(xf.basis, p + Vector3.UP * b.y))
 			placed += 1
+			city_blocks += 1
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		if city_mat == null:

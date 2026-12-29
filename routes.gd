@@ -2,6 +2,37 @@ extends Node3D
 var world
 var marks := {}
 
+# One quad per 6 m of the link road, following the ground under it. `at` is the width
+# offset from the centreline; `dashed` leaves every other segment out, which is a lane
+# marking for the price of the triangles that are not drawn.
+func strip(a: Vector3, b: Vector3, side: Vector3, half: float, lift: float, col: Color, dashed: bool, at := 0.0, segs := 26) -> void:
+	var dir: Vector3 = (b - a).normalized()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for n in segs:
+		if dashed and n % 2: continue
+		var t0: float = n / float(segs)
+		var t1: float = (n + 1) / float(segs)
+		var row: Array[Vector3] = []
+		for t in [t0, t1]:
+			var c: Vector3 = a.lerp(b, t) + side * at
+			for s in [-1.0, 1.0]:
+				var p: Vector3 = c + side * half * s
+				p.y = world.height(p.x, p.z) + lift
+				row.append(p)
+		for i in [0, 1, 2, 1, 3, 2]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(row[i].x, row[i].z) / 8.0)
+			st.add_vertex(row[i])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.9
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	add_child(mi)
+
 func setup(w, scenery) -> void:
 	world = w
 	for i in 2:
@@ -9,20 +40,17 @@ func setup(w, scenery) -> void:
 		var to: Vector3 = world.track_point(world.ENDS[i] + PI)
 		var y: float = world.base(world.ENDS[i]) + 0.08
 		var dir := Vector3(to.x - from.x, 0, to.z - from.z).normalized()
-		var side := dir.cross(Vector3.UP) * 6.0
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var a := Vector3(from.x, y, from.z) + dir * 8.0
 		var b := Vector3(to.x, y, to.z) - dir * 8.0
-		for p in [a - side, a + side, b - side, a + side, b + side, b - side]:
-			st.set_normal(Vector3.UP)
-			st.add_vertex(p)
-		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
-		var m: StandardMaterial3D = world.mat(Color(0.2, 0.17, 0.15))
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mi.material_override = m
-		add_child(mi)
+		# The link road used to be one flat quad lying on the terrain — a dark smear
+		# with a hard edge, which is what "the shortcut does not look like a road" was
+		# about. It is now laid out like the ring road: asphalt that follows the ground,
+		# a white edge line down each side and a dashed centre.
+		var side: Vector3 = dir.cross(Vector3.UP)
+		strip(a, b, side, 6.0, 0.10, Color(0.26, 0.25, 0.26), false)
+		strip(a, b, side, 0.15, 0.13, Color(0.9, 0.9, 0.86), false, 5.6)
+		strip(a, b, side, 0.15, 0.13, Color(0.9, 0.9, 0.86), false, -5.6)
+		strip(a, b, side, 0.12, 0.13, Color(0.9, 0.9, 0.86), true)
 		var face := Basis.looking_at(dir, Vector3.UP, true)
 		if i == 0: # bridge over the second road
 			# The deck used to be 12 m wide with the parapets at 6 m, which is inside
