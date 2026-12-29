@@ -219,6 +219,8 @@ func _ready() -> void:
 	await get_tree().process_frame
 	if not safe: street()
 	await get_tree().process_frame
+	if not safe: roadside()
+	await get_tree().process_frame
 	border()
 	# Compiling a shader is the one piece of work that cannot be split up: it happens
 	# the first time a material is drawn, in the frame that draws it. Ten materials in
@@ -566,6 +568,64 @@ func out_of_bounds(p: Vector3) -> bool:
 # Lamp posts down both sides with heads that glow after dark, marker boards on the
 # outside of the tightest corners, and a distant skyline behind the fog so the horizon
 # is not empty. Four instanced meshes in total.
+# What a real road has along its edge. The ring road had a kerb and a painted line and
+# nothing else, which is most of why it reads as a strip of asphalt in a field rather
+# than a road: every road outside a town has a barrier, and the barrier is what tells
+# you where the edge is at speed. Two instanced meshes, two draw calls.
+func roadside() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8080
+	var segs: int = 72 if lite else 108
+	var post := BoxMesh.new()
+	post.size = Vector3(0.13, 0.95, 0.13)
+	var rail := BoxMesh.new()
+	rail.size = Vector3(0.07, 0.34, 4.4)
+	var post_mm := MultiMesh.new()
+	post_mm.transform_format = MultiMesh.TRANSFORM_3D
+	post_mm.use_colors = true
+	post_mm.mesh = post
+	post_mm.instance_count = segs * 2
+	var rail_mm := MultiMesh.new()
+	rail_mm.transform_format = MultiMesh.TRANSFORM_3D
+	rail_mm.use_colors = true
+	rail_mm.mesh = rail
+	rail_mm.instance_count = segs * 2
+	var at := 0
+	for n in segs:
+		var a: float = n * TAU / float(segs)
+		var c: Vector3 = track_point(a)
+		var nxt: Vector3 = track_point(a + TAU / float(segs))
+		var seg_len: float = maxf(2.0, Vector2(nxt.x - c.x, nxt.z - c.z).length() + 0.25)
+		var t: Vector3 = track_point(a + 0.01) - c
+		var face := Basis.looking_at(Vector3(t.x, 0.0, t.z).normalized(), Vector3.UP, true)
+		for side: float in [1.0, -1.0]:
+			var out: Vector3 = Vector3(cos(a), 0, sin(a)) * 9.25 * side
+			var p := Vector3(c.x + out.x, 0.0, c.z + out.z)
+			# No barrier across a junction: the link roads leave the ring at the two
+			# ends, and a rail through the mouth of one is a wall in the road.
+			var gap: bool = side_dist(Vector2(p.x, p.z), ENDS[0]) < 16.0 or side_dist(Vector2(p.x, p.z), ENDS[1]) < 16.0
+			if gap:
+				post_mm.set_instance_transform(at, Transform3D(Basis(), Vector3(0, -200, 0)))
+				rail_mm.set_instance_transform(at, Transform3D(Basis(), Vector3(0, -200, 0)))
+			else:
+				# Height comes from the road, not the terrain: the rail belongs to the
+				# road edge, and the terrain beside it drops away exactly where a barrier
+				# is most needed.
+				post_mm.set_instance_transform(at, Transform3D(face, Vector3(p.x, c.y + 0.48, p.z)))
+				rail_mm.set_instance_transform(at, Transform3D(face.scaled(Vector3(1.0, 1.0, seg_len / 4.4)), Vector3(p.x, c.y + 0.74, p.z)))
+			post_mm.set_instance_color(at, Color(0.86, 0.87, 0.9) * rng.randf_range(0.92, 1.05))
+			rail_mm.set_instance_color(at, Color(0.62, 0.64, 0.68) * rng.randf_range(0.92, 1.05))
+			at += 1
+	for mm in [post_mm, rail_mm]:
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = Look.std(Color(0.66, 0.68, 0.72), 0.45, 0.55)
+		mmi.visibility_range_end = 180.0
+		# A barrier is 9 m from the road, inside the shadow distance on the top presets:
+		# it casts, because a rail without a shadow line under it looks painted on.
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(mmi)
+
 func street() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5150

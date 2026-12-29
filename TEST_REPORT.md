@@ -104,3 +104,6 @@ buttons and a startable race behind it.
 
 Not covered: anything about how it looks. Trees, markings and the sheen on a card are
 judged by eye, and the only eye available is the player's.
+## Version 1.14
+No new test: the barrier is counted by the existing budget check (draw items, meshes,
+materials) and its placement shares the road-distance rules already asserted for the city.
