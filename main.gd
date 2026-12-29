@@ -28,7 +28,7 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
-const VER := "1.9"
+const VER := "1.10"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 var data := {}
@@ -92,6 +92,21 @@ var blur_drawn := -1.0
 var water_at := Vector3.ZERO
 var mirror_on := false
 var marker_t := 0.0
+# See the rescue block in _physics_process.
+var rescue := false
+var rescue_t := 0.0
+var recover_t := 0.0
+# Bloom and grading are earned on a phone: see the proof block in _physics_process.
+var proven := false
+var proven_t := 0.0
+var glow_failed := false
+# A seam for the tests: a headless runner cannot really run at four frames a second,
+# and the rescue path is the one thing that has to be known to work on a device that
+# does.
+var fps_override := 0.0
+
+func measured_fps() -> float:
+	return fps_override if fps_override > 0.0 else Engine.get_frames_per_second()
 var sun := DirectionalLight3D.new()
 var fill := DirectionalLight3D.new()
 var env := Environment.new()
@@ -190,7 +205,7 @@ func _ready() -> void:
 	# Ultra builds a denser terrain: 22 cells across a chunk instead of 18, and a
 	# 10-cell far mesh instead of 8. It is 50% more triangles on the ground and the
 	# far hillside stops being four-metre blocks at 200 m. Only Ultra pays for it.
-	world.detail = 22 if int(data.quality) >= 3 else 18
+	world.detail = 22 if int(data.quality) >= 3 and not weak else 18
 	add_child(world)
 	# The world builds itself across frames, one chunk at a time. Everything below —
 	# the camera, the effects, the cars, the menu — reads the world, so this waits for
@@ -413,10 +428,19 @@ func sanitize() -> void:
 	data.stats = stat_block(data.stats)
 	data.version = SAVE_VERSION
 
+# The ratio that fits the preset's pixel budget on a given screen. Pure arithmetic, so
+# tests/rescue.gd can check it without a 1440p phone to run it on.
+func pixel_scale(px: Vector2, q: int, poor: bool) -> float:
+	var budget: float = [0.85e6, 1.05e6, 1.3e6, 1.55e6][clampi(q, 0, 3)]
+	if poor: budget *= 0.75
+	return sqrt(budget / maxf(1.0, px.x * px.y))
+
 func apply_quality() -> void:
 	# Clamped again here: this is called from _ready before the menu, and an index
 	# error at that point would leave the game with no UI at all.
 	var q: int = clampi(0 if safe else int(data.quality), 0, PRESETS.size() - 1)
+	# The rescue floor overrides whatever preset is selected: see _physics_process.
+	if rescue: q = 0
 	var vp := get_viewport()
 	# Low renders 3D at 55% of the screen and lets the UI stay sharp: on a 720p phone
 	# that is the difference between 30 and 45 frames, and the car is the only object
@@ -426,15 +450,20 @@ func apply_quality() -> void:
 	# 1080p panel that is four times the fill rate for a difference nobody can see on a
 	# six-inch screen. This has to happen before scale_ceiling is read, or the dynamic
 	# scaler climbs straight back to the value the preset asked for.
-	# The resolution cap on a phone follows the preset now. It used to be one flat 0.9,
-	# or 0.78 on a low-memory device, whatever preset was selected: a 2 GB phone could
-	# choose Ultra and still render at 78% of its screen for ever, which is why Ultra
-	# on a phone looked like a soft Medium. A weak device keeps a cap but it is per
-	# preset, and the dynamic governor above still gives resolution back only up to
-	# this ceiling and takes it away the moment the frame rate says so.
-	if weak: vp.scaling_3d_scale = minf(vp.scaling_3d_scale, [0.68, 0.8, 0.88, 0.95][q])
+	# A phone is capped by pixel count, not by ratio. A 1440p panel is 4.6 million pixels
+	# of 3D for a six-inch screen — four times the fill of a 720p one, for a difference
+	# nobody can see at arm's length — and a ratio cap cannot express that, because 0.9
+	# of 4.6 million is still four megapixels. The 3D buffer is given a budget and the
+	# scale is whatever fits inside it, so a high-resolution phone stops paying for
+	# pixels it cannot show while a cheap 720p phone still gets all of its own.
+	if mobile:
+		vp.scaling_3d_scale = minf(vp.scaling_3d_scale, pixel_scale(get_viewport().get_visible_rect().size, q, weak))
+	elif weak: vp.scaling_3d_scale = minf(vp.scaling_3d_scale, [0.68, 0.8, 0.88, 0.95][q])
 	scale_ceiling = vp.scaling_3d_scale
-	Engine.max_fps = [30, 45, 60, 60][q] if not mobile else [30, 40, 55, 60][q]
+	# The cap is a ceiling, not a target: a device that can only hold 40 still runs at
+	# 40. Capping a phone at 30 because it picked the bottom preset made a game that was
+	# perfectly capable of 60 feel broken, and "60 fps" is what was asked for.
+	Engine.max_fps = 60
 	# Anti-aliasing: the preset picks one, unless the player overrode it
 	var aa: int = clampi(int(data.aa), -1, AA_NAMES.size() - 1)
 	if aa < 0: aa = [0, 1, 2, 3][q]
@@ -452,18 +481,18 @@ func apply_quality() -> void:
 	sun.directional_shadow_split_2 = 0.28
 	sun.directional_shadow_split_3 = 0.6
 	# Bloom and colour grading
-	# Glow and colour grading are the two effects that cost the most fill rate per
-	# pixel on a phone, and the ones whose absence nobody notices at 60 frames a
-	# second on a 6-inch screen.
-	# Ultra means Ultra on a phone: bloom and colour grading are one fixed-cost chain
-	# each, and an Ultra without them is a High with a higher name. The preset tuner is
-	# what protects the frame rate, not the absence of the effect.
-	env.glow_enabled = q >= 3 or (q >= 2 and not mobile)
+	# Bloom and colour grading are the two effects that cost the most fill rate per
+	# pixel, and bloom in particular asks a mobile driver for float render targets it
+	# may handle badly. On a desktop they come with the top presets; on a phone they
+	# are earned — ten seconds at 55 fps or better at High and above switches them on,
+	# and if the device then collapses, the rescue floor turns them off and they stay
+	# off for the rest of the session instead of being re-tried every minute.
+	env.glow_enabled = (q >= 2 and not mobile) or (q >= 3 and proven)
 	env.glow_intensity = [0.4, 0.5, 0.7, 0.9][q]
 	env.glow_bloom = [0.0, 0.02, 0.06, 0.1][q]
 	env.glow_hdr_threshold = 1.05
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT if q >= 3 else Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.adjustment_enabled = q >= 3
+	env.adjustment_enabled = q >= 3 and (not mobile or proven)
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.1
 	# World detail: grass, city lights and the draw distance
@@ -488,13 +517,13 @@ func apply_quality() -> void:
 		sun.directional_shadow_max_distance = [40.0, 55.0, 75.0, 90.0][q]
 		# The shadow atlas is one texture. At Godot's desktop default of 4096 x 4096 it
 		# is 67 MB — most of what this game keeps resident — plus the bandwidth to fill
-		# it every frame, on a device with 2 GB of memory in total. A phone at the two
-		# low presets gets a quarter of that, and the top two, which only a device with
-		# room to spare can hold, keep the full atlas.
-		RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 2048, 4096][q], false)
-		# Softer penumbra is what a bigger shadow map is actually for; the filter is the
-		# other half of the same look, and it costs a few ALU per shadowed pixel.
-		RenderingServer.directional_soft_shadow_filter_set_quality(4 if q >= 3 else 3)
+		# it every frame, on a device with 2 GB of memory in total. A phone gets 2048
+		# from Medium up and 1024 at Low, whatever the preset says it looks like.
+		RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 2048, 2048][q], false)
+		# The soft-shadow filter is 25 texture taps per shadowed pixel at SOFT_HIGH. It
+		# was turned up for Ultra in 1.9 without a phone to try it on, which was a guess;
+		# a phone keeps Godot's default and only a desktop pays for the top filter.
+		RenderingServer.directional_soft_shadow_filter_set_quality(3)
 	# Two shader switches that exist only for the bottom preset
 	# Both of these are one extra texture sample in a fragment shader, and both of them
 	# are the difference between a landscape and a painted carpet. They are on at every
@@ -503,7 +532,7 @@ func apply_quality() -> void:
 	if world.ground is ShaderMaterial: world.ground.set_shader_parameter("detail_layers", 1.0)
 	if env.sky != null: env.sky.sky_material.set_shader_parameter("cloud_detail", 1.0)
 	if data.weather == 2: env.fog_density *= 3.0
-	extras.rain.amount = [90, 200, 320, 460][q]
+	extras.rain.amount = [90, 160, 260, 360][q] if weak else [90, 200, 320, 460][q]
 	extras.rain.emitting = data.weather == 1 and not safe
 	extras.road.roughness = 0.15 if data.weather == 1 else 0.85
 	extras.road.normal_enabled = q >= 2 and not safe
@@ -521,6 +550,18 @@ func apply_quality() -> void:
 	env.tonemap_exposure = 0.85
 	env.tonemap_white = 1.0
 	env.fog_height_density = 0.0 if safe else 0.025
+	# The rescue floor. Nothing here is subtle: it is the difference between a game and
+	# a still image on a device that is failing to draw the one it was given.
+	if rescue:
+		vp.scaling_3d_scale = minf(vp.scaling_3d_scale, 0.5)
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		env.glow_enabled = false
+		env.adjustment_enabled = false
+		env.fog_height_density = 0.0
+		sun.shadow_enabled = false
+		cam.far = 150.0
+		extras.rain.amount = 60
 	env.fog_sky_affect = 0.25
 	# Fill light only where the sun does not cast: it stands in for the shadowing
 	# that shapes the scene on the cheaper presets.
@@ -670,7 +711,13 @@ func settings() -> void:
 # but it comes back to Settings instead of dumping the player in the main menu.
 func set_opt(key: String, value) -> void:
 	data[key] = value
-	if key == "quality" and int(value) >= 0: data.ceiling = int(value)
+	if key == "quality" and int(value) >= 0:
+		data.ceiling = int(value)
+		# Choosing a preset in Settings is a decision about quality, not a bug report,
+		# so it clears the rescue floor and gives the device its preset back.
+		rescue = false
+		rescue_t = 0.0
+		recover_t = 0.0
 	sanitize()
 	save()
 	apply_quality()
@@ -1225,7 +1272,7 @@ func _physics_process(dt: float) -> void:
 	if mode == 4 and time > 0.0:
 		remaining += (player.passed - counted) * 5.0 - dt
 		counted = player.passed
-	var fps := Engine.get_frames_per_second()
+	var fps := measured_fps()
 	var success := false
 	if mode >= 5 and time > 0.0:
 		remaining -= dt
@@ -1293,15 +1340,18 @@ func _physics_process(dt: float) -> void:
 	# Dynamic resolution: if the device cannot hold a playable rate, give up 3D
 	# resolution rather than the preset. Far less visible than dropping detail, and
 	# it is what keeps the frame rate up on a phone the preset was too generous for.
-	if time > 3.0:
+	# Catastrophic frames get a much shorter fuse: at four frames a second, a second
+	# and a half of waiting is six wasted frames.
+	if time > 1.5:
 		var vps := get_viewport()
-		slow = slow + dt if fps < 24.0 else maxf(0.0, slow - dt * 0.5)
-		if slow > 1.5:
+		var terrible: bool = fps < 15.0
+		slow = slow + dt if fps < 26.0 else maxf(0.0, slow - dt * 0.5)
+		if slow > (0.6 if terrible else 1.5):
 			slow = 0.0
-			# Big steps, and the two effects that cost the most go first. A game that
-			# runs at 20 frames and looks expensive is worse than one that runs at 40
-			# and looks plain, and a phone that stalls completely is worse than both.
-			vps.scaling_3d_scale = maxf(0.42, vps.scaling_3d_scale - 0.1)
+			# Big steps, and the effects that cost the most fill rate go first. A game
+			# that runs at 20 frames and looks expensive is worse than one that runs at
+			# 40 and looks plain, and a phone that stalls completely is worse than both.
+			vps.scaling_3d_scale = maxf(0.35, vps.scaling_3d_scale - (0.12 if terrible else 0.08))
 			if vps.scaling_3d_scale <= 0.6:
 				env.glow_enabled = false
 				env.adjustment_enabled = false
@@ -1318,6 +1368,49 @@ func _physics_process(dt: float) -> void:
 				vps.scaling_3d_scale = minf(scale_ceiling, vps.scaling_3d_scale + 0.05)
 		else:
 			res_up = 0.0
+		# Rescue. Everything above walks down a ladder, one step every second or so,
+		# which assumes the device is merely a bit slow. A phone sitting at one to four
+		# frames a second is not a bit slow: something is pathological — a driver on a
+		# software path, a shader a particular GPU hates, a panel with four times the
+		# pixels the preset was written for, a device in a thermal hole — and nine
+		# seconds of walking is nine seconds of a frozen screen. This is the floor: one
+		# preset, half resolution, no shadows, no bloom, no grading, no MSAA, a short
+		# draw distance. It only lets go after eight seconds of holding 50 fps.
+		if fps < 12.0:
+			rescue_t += dt
+		else:
+			rescue_t = maxf(0.0, rescue_t - dt * 2.0)
+		if not rescue and rescue_t > 1.5:
+			rescue = true
+			rescue_t = 0.0
+			recover_t = 0.0
+			# Whatever was switched on when this collapsed is not to be switched on
+			# again on this device today.
+			if proven:
+				proven = false
+				glow_failed = true
+			apply_quality()
+			print("rescue: %.0f fps, going to the floor" % fps)
+		elif rescue:
+			recover_t = recover_t + dt if fps > 50.0 else 0.0
+			if recover_t > 8.0:
+				rescue = false
+				recover_t = 0.0
+				apply_quality()
+				print("rescue cleared at %.0f fps" % fps)
+		# Quality the device has proved it can afford. Ten seconds above 55 fps at High
+		# or better is the evidence; a collapse afterwards is the counter-evidence, and
+		# it is remembered.
+		var cur: int = clampi(int(data.quality), 0, PRESETS.size() - 1)
+		if cur >= 2 and fps > 55.0 and not proven and not glow_failed and not rescue:
+			proven_t += dt
+			if proven_t > 10.0:
+				proven = true
+				proven_t = 0.0
+				apply_quality()
+				print("quality proven at %.0f fps: bloom and grading on" % fps)
+		elif not proven:
+			proven_t = maxf(0.0, proven_t - dt)
 	sound.loop("engine", player.engine, 0.7 + rpm / 4000.0 + gear * 0.08)
 	if (mode < 2 and player.passed >= LAPS * CPS) or (mode == 2 and time > 90.0) or (mode == 4 and (remaining <= 0.0 or player.passed >= LAPS * CPS)) or (mode >= 5 and (success or remaining <= 0.0)): finish(place, success)
 

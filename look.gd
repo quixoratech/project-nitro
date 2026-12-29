@@ -34,9 +34,9 @@ static func shader(code: String, params := {}) -> ShaderMaterial:
 
 static func terrain() -> ShaderMaterial:
 	return shader("""shader_type spatial;
-uniform sampler2D detail : repeat_enable, filter_linear_mipmap_anisotropic;
-uniform sampler2D coarse : repeat_enable, filter_linear_mipmap_anisotropic;
-uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D detail : repeat_enable, filter_linear_mipmap;
+uniform sampler2D coarse : repeat_enable, filter_linear_mipmap;
+uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap;
 // 0 on the cheapest preset: the coarse layer is one texture fetch per pixel and on a
 // phone that is a real cost for a colour change you can barely see at speed. Named
 // detail_layers because "detail" is already the fine-grain sampler above.
@@ -146,9 +146,9 @@ void fragment() {
 static func wet_road() -> ShaderMaterial:
 	return shader("""shader_type spatial;
 render_mode cull_disabled;
-uniform sampler2D asphalt : repeat_enable, filter_linear_mipmap_anisotropic;
-uniform sampler2D puddles : repeat_enable, filter_linear_mipmap_anisotropic;
-uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D asphalt : repeat_enable, filter_linear_mipmap;
+uniform sampler2D puddles : repeat_enable, filter_linear_mipmap;
+uniform sampler2D bump : hint_normal, repeat_enable, filter_linear_mipmap;
 uniform sampler2D mirror : source_color, filter_linear;
 uniform float wetness = 1.0;
 uniform float mirror_strength = 0.55;

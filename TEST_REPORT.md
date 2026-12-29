@@ -60,3 +60,17 @@ in the tree, which is a lower bound on submissions per pass, not a measurement o
 The 4096 -> 2048 shadow atlas change is arithmetic on the texture size; the headless run
 takes the desktop path, so it does not appear in the memory figure above. Whether any of
 this is enough on a 2 GB phone is unknown until it is installed on one.
+## Version 1.10
+`tests/rescue.gd` is new and covers the two things a headless render cannot show:
+
+- the pixel budget's arithmetic for 720p, 1080p and 1440p at every preset and both device
+  classes (a 1440p screen must never be handed more than 1.6 MP, a 720p screen must not be
+  held below 0.95 at Ultra, and a low-memory device must be held further back than a roomy
+  one at every preset);
+- a run with the frame rate stubbed to 4 fps, which has to end at the rescue floor within
+  the countdown plus the fuse (half resolution, no shadows, no bloom, no grading, no FXAA),
+  and then let go after 8 s at 60 fps.
+
+What it does not cover: whether this fixes the 1-4 fps report. The `SubViewport` left
+updating and the three 1.9 experiments are the only explanations available from the code,
+and no phone here can confirm which of them was responsible.
