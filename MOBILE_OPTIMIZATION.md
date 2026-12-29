@@ -284,3 +284,9 @@ loading".
 The city fix is also a performance fix: buildings that stood over the road were drawing
 their faces through the whole city quarter every frame, and were being tested for
 collision 70 m from the road.
+
+## 1.14: the barrier
+
+Two `MultiMesh`es, one material, `visibility_range_end = 180` and 72 segments on a lite
+world instead of 108. The posts and rails are hidden outside 180 m because a 13 cm post is
+not visible at that distance on a phone screen, and the whole thing is two draw calls.

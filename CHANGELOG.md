@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.14
+
+**A barrier along the road.** The ring road had a kerb and a painted line and nothing
+along its edge, which is most of why it reads as a strip of asphalt lying in a field rather
+than a road. There is now a guard rail on both sides — a post every segment and a rail
+between them, two instanced meshes for two draw calls — and it stops at the mouth of each
+link road, because a rail across a junction is a wall in the road. It casts a shadow,
+because a barrier without one looks painted on.
+
 ## 1.13
 
 **The city was standing on the road.** The placement code compared a building's *centre*
