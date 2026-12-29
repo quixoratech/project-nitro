@@ -598,8 +598,8 @@ func roadside() -> void:
 		var seg_len: float = maxf(2.0, Vector2(nxt.x - c.x, nxt.z - c.z).length() + 0.25)
 		var t: Vector3 = track_point(a + 0.01) - c
 		var face := Basis.looking_at(Vector3(t.x, 0.0, t.z).normalized(), Vector3.UP, true)
-		for side in [1.0, -1.0]:
-			var out := Vector3(cos(a), 0, sin(a)) * 9.25 * side
+		for side: float in [1.0, -1.0]:
+			var out: Vector3 = Vector3(cos(a), 0, sin(a)) * 9.25 * side
 			var p := Vector3(c.x + out.x, 0.0, c.z + out.z)
 			# No barrier across a junction: the link roads leave the ring at the two
 			# ends, and a rail through the mouth of one is a wall in the road.
