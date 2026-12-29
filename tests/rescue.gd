@@ -52,7 +52,7 @@ func _physics_process(_d: float) -> bool:
 	# past its countdown (time > 1.5 is about 4.5 s of race), so this waits long enough
 	# for the countdown plus the 1.5 s fuse.
 	if stage == 1 and f - t0 > 420:
-		var vp := m.get_viewport()
+		var vp: Viewport = m.get_viewport()
 		print("rescue after 420 frames at 4 fps: rescue=%s scale=%.2f shadows=%s glow=%s q=%d" % [m.rescue, vp.scaling_3d_scale, m.sun.shadow_enabled, m.env.glow_enabled, int(m.data.quality)])
 		if not m.rescue: fail("420 frames at 4 fps did not trip the rescue floor")
 		if vp.scaling_3d_scale > 0.55: fail("rescue left the 3D scale at %.2f" % vp.scaling_3d_scale)
