@@ -429,7 +429,7 @@ func sanitize() -> void:
 	data.version = SAVE_VERSION
 
 # The ratio that fits the preset's pixel budget on a given screen. Pure arithmetic, so
-# tests/pixel.gd can check it without a 1440p phone to run it on.
+# tests/rescue.gd can check it without a 1440p phone to run it on.
 func pixel_scale(px: Vector2, q: int, poor: bool) -> float:
 	var budget: float = [0.85e6, 1.05e6, 1.3e6, 1.55e6][clampi(q, 0, 3)]
 	if poor: budget *= 0.75
@@ -481,12 +481,6 @@ func apply_quality() -> void:
 	sun.directional_shadow_split_2 = 0.28
 	sun.directional_shadow_split_3 = 0.6
 	# Bloom and colour grading
-	# Glow and colour grading are the two effects that cost the most fill rate per
-	# pixel on a phone, and the ones whose absence nobody notices at 60 frames a
-	# second on a 6-inch screen.
-	# Ultra means Ultra on a phone: bloom and colour grading are one fixed-cost chain
-	# each, and an Ultra without them is a High with a higher name. The preset tuner is
-	# what protects the frame rate, not the absence of the effect.
 	# Bloom and colour grading are the two effects that cost the most fill rate per
 	# pixel, and bloom in particular asks a mobile driver for float render targets it
 	# may handle badly. On a desktop they come with the top presets; on a phone they
@@ -523,9 +517,8 @@ func apply_quality() -> void:
 		sun.directional_shadow_max_distance = [40.0, 55.0, 75.0, 90.0][q]
 		# The shadow atlas is one texture. At Godot's desktop default of 4096 x 4096 it
 		# is 67 MB — most of what this game keeps resident — plus the bandwidth to fill
-		# it every frame, on a device with 2 GB of memory in total. A phone at the two
-		# low presets gets a quarter of that, and the top two, which only a device with
-		# room to spare can hold, keep the full atlas.
+		# it every frame, on a device with 2 GB of memory in total. A phone gets 2048
+		# from Medium up and 1024 at Low, whatever the preset says it looks like.
 		RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 2048, 2048][q], false)
 		# The soft-shadow filter is 25 texture taps per shadowed pixel at SOFT_HIGH. It
 		# was turned up for Ultra in 1.9 without a phone to try it on, which was a guess;
