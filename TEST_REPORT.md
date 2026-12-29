@@ -92,3 +92,15 @@ the render scale nor reallocates the shadow atlas (2048 at Ultra on a phone).
 Not covered: the crash. The step marks and the device report exist precisely because this
 cannot be reproduced without the device; the next report will contain the stage name, the
 GPU and the renderer.
+## Version 1.13
+`tests/world_rules.gd` is new. It reads `world.city_min_clearance` — the distance from the
+road of the closest building the placement code accepted — and fails below 17 m. That is a
+measurement of the world that was built, not of the intention: the previous code passed its
+own 15 m check while standing on the road, which is why the check is now against the
+footprint.
+
+It also builds the victory and the defeat results page and asserts that each leaves two
+buttons and a startable race behind it.
+
+Not covered: anything about how it looks. Trees, markings and the sheen on a card are
+judged by eye, and the only eye available is the player's.

@@ -270,3 +270,17 @@ those were avoidable:
 `mark("race: cars")`, `"race: effects"`, `"race: hud"`, `"race: pads"` are written to
 `user://diag.txt`, so a race-start crash reports which step it died on instead of "while
 loading".
+
+## 1.13: what changed for the phone at 13 fps
+
+| Change | Why |
+| --- | --- |
+| Rescue triggers below 18 fps, not 12 | the device that reported the problem sat at 13–14 and never reached the old trigger |
+| A preset change resets `scale_changes` | ten render-scale moves spent at Ultra left the governor with none at High |
+| FXAA off on a 2 GB device | a full-screen pass on top of a render scale that is already soft |
+| `lite` world on a 2 GB device at every preset | fewer props, not fewer effects — the alternative was the full world at 13 fps |
+| Trees: 4 kinds, one extra draw call | the treeline was one silhouette repeated 78 times |
+
+The city fix is also a performance fix: buildings that stood over the road were drawing
+their faces through the whole city quarter every frame, and were being tested for
+collision 70 m from the road.

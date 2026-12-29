@@ -7,7 +7,7 @@ extends RefCounted
 # shadow in and shrinking it when the element is pressed is what makes it feel like a
 # soft lump of clay being pushed rather than a flat button changing colour.
 
-const R := 22.0
+const R := 26.0
 const INK := Color(0.13, 0.16, 0.24)
 
 # Palette: pastel bodies on the dark menu, so the panel reads as clay and the game
@@ -26,9 +26,18 @@ static func flat(tint: Color, radius := R, pad := 14.0, depth := 1.0) -> StyleBo
 	s.set_content_margin_all(pad)
 	s.anti_aliasing = true
 	s.anti_aliasing_size = 1.4
-	s.shadow_color = Color(0.05, 0.06, 0.12, 0.42 * depth)
-	s.shadow_size = int(14.0 * depth)
-	s.shadow_offset = Vector2(0.0, 8.0 * depth)
+	# The rim is what makes it clay rather than a rounded rectangle: a light edge all
+	# the way round, catching the light the way a soft body does, over a heavier
+	# shadow than the flat one it had. A StyleBoxFlat has one border colour, so the
+	# edge is light all round and the shadow does the direction.
+	s.border_width_top = 2
+	s.border_width_left = 2
+	s.border_width_right = 2
+	s.border_width_bottom = 3
+	s.border_color = Color(1, 1, 1, 0.5 * depth) if depth > 0.4 else Color(0.15, 0.18, 0.28, 0.25)
+	s.shadow_color = Color(0.05, 0.06, 0.12, 0.46 * depth)
+	s.shadow_size = int(18.0 * depth)
+	s.shadow_offset = Vector2(0.0, 9.0 * depth)
 	return s
 
 # Pressed: the lump sinks. The shadow almost disappears and the body darkens a shade,
@@ -99,6 +108,13 @@ class Card extends Control:
 
 	func _draw() -> void:
 		draw_style_box(Clay.flat(tint, radius, 0.0, 1.6), Rect2(Vector2.ZERO, size))
+		# A broad, weak sheen across the top third. It is one extra rounded rect and it
+		# is the difference between a card and a slab of clay with a lamp over it.
+		var gloss := StyleBoxFlat.new()
+		gloss.bg_color = Color(1, 1, 1, 0.13)
+		gloss.set_corner_radius_all(int(radius - 8.0))
+		gloss.anti_aliasing = true
+		draw_style_box(gloss, Rect2(Vector2(9, 7), Vector2(size.x - 18.0, size.y * 0.26)))
 		var inner := Rect2(Vector2(5, 5), size - Vector2(10, 10))
 		draw_style_box(Clay.edge(Color(1, 1, 1, 0.8), radius, "top"), inner)
 		draw_style_box(Clay.edge(Color(0.2, 0.26, 0.42, 0.16), radius, "bottom"), inner)

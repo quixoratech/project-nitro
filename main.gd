@@ -28,7 +28,7 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
-const VER := "1.12"
+const VER := "1.13"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
 const DIAG := "user://diag.txt"
@@ -107,7 +107,7 @@ var glow_failed := false
 # race. fail_scale remembers the scale that was too expensive, so a device cannot climb
 # back into it and oscillate forever.
 const SCALE_RATE := 2.5
-const SCALE_MAX_CHANGES := 10
+const SCALE_MAX_CHANGES := 14
 var scale_t := 0.0
 var scale_changes := 0
 var atlas_size := 0
@@ -255,7 +255,11 @@ func _ready() -> void:
 	# World density follows the preset, and the preset starts at Medium on every device,
 	# so the lite world is now what a *low* preset means rather than what every default
 	# install gets. A phone with little RAM keeps the lite world until High.
-	world.lite = safe or int(data.quality) < (2 if weak else 1)
+	# What a device is asked to draw, as opposed to what it is asked to shade. `lite`
+	# cuts the number of props, not the number of effects, and a 2 GB phone gets it at
+	# every preset: the alternative is handing it the full world at Ultra, watching it
+	# run at 13 fps, and calling that "Ultra".
+	world.lite = safe or weak or int(data.quality) < (2 if weak else 1)
 	# Ultra builds a denser terrain: 22 cells across a chunk instead of 18, and a
 	# 10-cell far mesh instead of 8. It is 50% more triangles on the ground and the
 	# far hillside stops being four-metre blocks at 200 m. Only Ultra pays for it.
@@ -529,6 +533,10 @@ func apply_quality() -> void:
 	# MSAA on a tile-based mobile GPU is paid for in bandwidth, and beyond FXAA the
 	# difference is invisible on a 6-inch screen.
 	if mobile and aa >= 2: aa = 1
+	# FXAA is a full-screen pass. On a device with 2 GB of memory and a render scale
+	# already below 0.6 there is nothing left for it to fix, and it is a millisecond
+	# the device does not have.
+	if mobile and weak: aa = 0
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][aa]
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if aa == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
 	# Shadows: cascades near the car on the low end, four splits out to the horizon on top
@@ -1458,11 +1466,16 @@ func _physics_process(dt: float) -> void:
 			var floor_scale: bool = get_viewport().scaling_3d_scale <= 0.36
 			if avg < 24.0 and q > 0 and floor_scale:
 				data.quality = q - 1
+				# A new preset is a new render budget, so the ration starts again: with
+				# ten changes spent at Ultra the governor had no moves left for High.
+				scale_changes = 0
+				fail_scale = 1.0
 				save()
 				apply_quality()
 				print("quality %d -> %d at %.0f fps" % [q, data.quality, avg])
 			elif avg > 57.0 and q < cap and get_viewport().scaling_3d_scale >= scale_ceiling * 0.98:
 				data.quality = q + 1
+				scale_changes = 0
 				save()
 				apply_quality()
 				print("quality %d -> %d at %.0f fps" % [q, data.quality, avg])
@@ -1473,7 +1486,7 @@ func _physics_process(dt: float) -> void:
 	# and a half of waiting is six wasted frames.
 	if time > 1.5:
 		var vps := get_viewport()
-		var terrible: bool = fps < 15.0
+		var terrible: bool = fps < 20.0
 		var now := Time.get_ticks_msec() / 1000.0
 		slow = slow + dt if fps < 26.0 else maxf(0.0, slow - dt * 0.5)
 		# Everything below moves the render scale, and moving it is a framebuffer
@@ -1516,7 +1529,10 @@ func _physics_process(dt: float) -> void:
 		# seconds of walking is nine seconds of a frozen screen. This is the floor: one
 		# preset, half resolution, no shadows, no bloom, no grading, no MSAA, a short
 		# draw distance. It only lets go after eight seconds of holding 50 fps.
-		if fps < 12.0:
+		# Was 12, which a phone sitting at 13-14 fps never reached: the whole rescue
+		# existed to save a device that was failing and the exact device that reported
+		# the problem sat one frame above the trigger.
+		if fps < 18.0:
 			rescue_t += dt
 		else:
 			rescue_t = maxf(0.0, rescue_t - dt * 2.0)
@@ -1702,8 +1718,108 @@ func finish(place: int, success := false) -> void:
 	if mode == 0 and place == 1: data.stats.wins += 1
 	award()
 	save()
-	var result: String = "P%d in %.1f s" % [place, time] if mode == 0 else MODES[mode] + (" failed" if mode >= 5 and not success else " done")
-	show_menu("%s, +%d. " % [result, reward])
+	results(place, success, reward)
+
+# The end of a race used to be the main menu with a sentence in front of it, which is a
+# strange thing to see the moment you cross the line. This is a card over the track: the
+# number you came for, then the numbers you want, then two buttons.
+func results(place: int, success: bool, reward: int) -> void:
+	racing = false
+	finished = true
+	mark("results")
+	for c in cars:
+		if is_instance_valid(c): c.freeze = true
+	for k in ["engine", "tyre"]: sound.loop(k, false)
+	clear_ui()
+	var win: bool = (mode == 0 and place == 1) or (mode >= 5 and success)
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var shade := ColorRect.new()
+	shade.color = Color(0.02, 0.03, 0.08, 0.0)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(shade)
+	var tw := create_tween()
+	tw.tween_property(shade, "color:a", 0.55, 0.4)
+	# The card is a clay lump that arrives: it grows from 82%, overshoots, settles, and
+	# slides up 46 px on the way. A loss gets one sideways shake and no overshoot.
+	var card := Clay.Card.new()
+	var cw: float = minf(vs.x - 90.0, 720.0)
+	var ch: float = minf(vs.y - 100.0, 470.0)
+	card.tint = Clay.MINT if win else Clay.SKY
+	card.size = Vector2(cw, ch)
+	card.position = Vector2((vs.x - cw) * 0.5, (vs.y - ch) * 0.5 + 46.0)
+	card.pivot_offset = card.size * 0.5
+	card.scale = Vector2(0.82, 0.82)
+	card.modulate.a = 0.0
+	ui.add_child(card)
+	var a := create_tween().set_parallel(true)
+	a.tween_property(card, "modulate:a", 1.0, 0.28)
+	if win:
+		a.tween_property(card, "scale", Vector2.ONE, 0.62).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	else:
+		a.tween_property(card, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	a.tween_property(card, "position:y", card.position.y - 46.0, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if not win:
+		var sh := create_tween()
+		sh.tween_interval(0.3)
+		for k in 3:
+			sh.tween_property(card, "position:x", card.position.x + (8.0 if k % 2 == 0 else -8.0), 0.06)
+		sh.tween_property(card, "position:x", card.position.x + 0.0, 0.06)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	box.position = card.position + Vector2(38, 26)
+	box.size = card.size - Vector2(76, 52)
+	box.mouse_filter = Control.MOUSE_FILTER_PASS
+	ui.add_child(box)
+	var head_txt: String = "VICTORY" if win else ("RACE OVER" if mode == 0 else MODES[mode].to_upper())
+	var title := label(box, head_txt, 54)
+	title.add_theme_color_override("font_color", Color(0.13, 0.16, 0.24) if not win else Color(0.1, 0.28, 0.16))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var big_txt: String = "%d%s" % [place, ["st", "nd", "rd", "th"][clampi(place - 1, 0, 3)]] if mode == 0 else ""
+	if big_txt != "":
+		var sub := label(box, "%s of %d" % [big_txt, cars.size()], 34)
+		sub.add_theme_color_override("font_color", Color(0.22, 0.26, 0.36))
+		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var rows: Array = []
+	if mode < 2: rows.append(["Time", "%.2f s" % time])
+	if mode < 2: rows.append(["Best", "%.2f s" % float(data.best if mode == 0 else data.best_trial)])
+	if mode >= 2 and mode <= 4: rows.append(["Score", "%d" % int(score)])
+	rows.append(["Credits", "+%d" % reward])
+	rows.append(["Total", "%d" % int(data.credits)])
+	for r in rows:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 16)
+		var k1 := label(line, r[0], 30)
+		k1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var v1 := label(line, r[1], 32)
+		v1.add_theme_color_override("font_color", Color(0.16, 0.2, 0.3))
+		box.add_child(line)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 12)
+	box.add_child(gap)
+	var again := button(box, "Race again" if mode == 0 else "Run it again", start)
+	again.custom_minimum_size = Vector2(0, 74)
+	var out := button(box, "Menu", show_menu)
+	out.custom_minimum_size = Vector2(0, 74)
+	out.add_theme_stylebox_override("normal", Clay.flat(Clay.CREAM))
+	if win: confetti(card, 22)
+
+# Paper over the finish. Twenty-two tweened squares is a celebration that costs nothing
+# and needs no texture; on a loss it is not called at all.
+func confetti(parent: Node, n: int) -> void:
+	if n <= 0: return
+	var cols := [Clay.PEACH, Clay.MINT, Clay.LILAC, Clay.SKY, Clay.CREAM]
+	for i in n:
+		var dot := ColorRect.new()
+		dot.color = cols[i % cols.size()]
+		dot.size = Vector2(14, 14)
+		dot.position = parent.size * 0.5 + Vector2(randf_range(-90.0, 90.0), randf_range(-40.0, 40.0))
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		parent.add_child(dot)
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(dot, "position", dot.position + Vector2(randf_range(-360.0, 360.0), randf_range(120.0, 520.0)), randf_range(0.9, 1.6)).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw.tween_property(dot, "rotation", randf_range(-6.0, 6.0), 1.4)
+		tw.tween_property(dot, "modulate:a", 0.0, randf_range(0.8, 1.4)).set_delay(0.3)
+		tw.chain().tween_callback(dot.queue_free)
 
 # One function per rig, all returning [transform, fov, rigid, lag, look_at].
 # Chase/Close are smoothed in world space so a slide does not spin the camera;
