@@ -183,3 +183,41 @@ four now happen when something changes.
 and engine-reported script time from a headless CI runner, and they say what the game
 asks the device to do, not what the device achieves. The only frame rate that means
 anything is the one in the corner of the screen on the phone in your hand.
+
+## 1.10: why a flagship was slower than a phone
+
+The report that produced this release was one to four frames a second on a 12 GB
+Snapdragon at Ultra. That is not a device running out of power; that is a device being
+asked to do something twice. Four things were wrong, and only one of them was new that
+week.
+
+| What | Why it cost | Now |
+| --- | --- | --- |
+| The water reflection `SubViewport` | Left in *update when visible* — a whole extra scene render per frame, on every device | Disabled at creation; enabled only on desktop at High/Ultra |
+| Anisotropic sampling on 6 samplers | Up to 16 texel taps per texture per pixel, at native resolution | Plain trilinear |
+| SOFT_HIGH shadow filter | 25 taps per shadowed pixel | Godot's default (SOFT_MEDIUM) |
+| Native resolution at Ultra | 1440p is 4.6 megapixels of 3D for a six-inch screen | A pixel budget, below |
+
+**The pixel budget.** `pixel_scale()` in `main.gd` turns a screen size and a preset into
+a render scale:
+
+| Preset | Budget | 720p (0.9 MP) | 1080p (2.1 MP) | 1440p (4.6 MP) |
+| --- | --- | --- | --- | --- |
+| Low | 0.85 MP | 0.92 | 0.64 | 0.43 |
+| Medium | 1.05 MP | 0.92 | 0.71 | 0.48 |
+| High | 1.3 MP | 0.92 | 0.79 | 0.53 |
+| Ultra | 1.55 MP | 0.92 | 0.87 | 0.58 |
+
+A low-memory device gets three quarters of each budget. The dynamic governor still walks
+below this when frames are short and back up to it when they are not, so the table is a
+ceiling and not a setting.
+
+**The rescue floor.** If the frame rate stays under 12 for 1.5 s the game goes straight
+to the bottom — 0.5 scale, no shadows, bloom, grading, MSAA or FXAA, 150 m of draw
+distance — because a device in that state will not survive nine seconds of the ladder
+walking down one rung at a time. It releases after 8 s above 50 fps. `tests/rescue.gd`
+stubs the frame rate to prove both directions.
+
+**What was not the problem.** Draw calls, materials and nodes are at their 1.8 values
+(382 items, 59 materials, 1219 nodes) and did not regress; the frame rate collapse came
+from the four things above, not from the world getting bigger.

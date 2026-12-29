@@ -28,6 +28,11 @@ func setup(w, water_at: Vector3) -> void:
 	# surface that samples its own texture.
 	water.layers = 4
 	mirror.size = Vector2i(400, 225)
+	# A SubViewport added to the tree starts updating when visible, which means the
+	# whole scene rendered a second time every frame — on a phone, for a reflection the
+	# phone is not allowed to have. It has to be switched off at birth, not by the first
+	# call that decides it is not needed, because that call may never come.
+	mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(mirror)
 	eye.cull_mask = 1
 	mirror.add_child(eye)

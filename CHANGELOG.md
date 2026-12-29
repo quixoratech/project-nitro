@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.10
+
+**The frame rate collapse.** A 12 GB Snapdragon reported one to four frames a second at
+Ultra, which is not a slow device — that is something drawing the world more than once.
+It was. In 1.9 the water-reflection viewport stopped being told to switch itself off
+every frame ("only touch it when the state changes"), and a `SubViewport` in the tree
+with nothing telling it otherwise starts in *update when visible*: the entire scene was
+being rendered a second time, every frame, on every device, for a reflection phones are
+not allowed to have anyway. It is now disabled at birth. On top of that, 1.9 had turned
+on three other things that were never measured on a phone: anisotropic filtering on six
+samplers (up to sixteen texel taps each), SOFT_HIGH shadow filtering (25 taps per
+shadowed pixel), and native resolution at Ultra — on a 1440p panel that is 4.6 million
+pixels of 3D. All three are reverted or gated.
+
+**A phone is capped by pixels, not by ratio.** 0.9 of a 1440p screen is still four
+megapixels; 0.9 of a 720p screen is less than one. The 3D buffer now has a pixel budget
+per preset (0.85 / 1.05 / 1.3 / 1.55 MP, three quarters of that on a low-memory device)
+and the render scale is whatever fits inside it. A 1440p phone stops paying four times
+for pixels it cannot show; a 720p phone still gets all of its own.
+
+**A rescue floor for devices that are failing, not just slow.** The adaptive ladder walked
+down one step a second, which assumes a device is a bit slow. At four frames a second it
+is not a bit slow: it is pathological — a driver on a software path, a shader a GPU
+hates, a thermal hole, a panel four times the size the preset was written for. If the
+frame rate stays under 12 for a second and a half, the game drops straight to the
+bottom: half resolution, no shadows, no bloom, no grading, no MSAA/FXAA, a 150 m draw
+distance. It lets go only after eight seconds at 50 fps or better. `tests/rescue.gd`
+proves it with a stubbed frame rate, because a CI runner cannot really run at four
+frames a second.
+
+**Quality is earned.** Bloom and colour grading come with Ultra on a desktop; on a phone
+they switch on only after ten seconds at 55 fps or better, and if the device collapses
+afterwards they stay off for the rest of the session instead of being retried every
+minute. A phone that can hold Ultra gets all of it; a phone that cannot never sees it.
+
+**The frame rate cap is 60 everywhere.** It used to be 30 at the bottom preset on a
+phone: a device perfectly capable of 60 was being held at 30, which reads as lag.
+
 ## 1.9
 
 **Installing.** The build publishes two files: `ProjectNitro.apk` signed v1+v2+v3, and
