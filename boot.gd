@@ -29,6 +29,15 @@ func _ready() -> void:
 	status = text(box, "The last run stopped while loading, at: " + last, 30)
 	text(box, "Safe mode turns off the effects and starts the world small. If the game "
 		+ "then runs, raise the quality from Settings once you are in.", 26)
+	# The last launch left this file behind: version, device, GPU, and the stage it
+	# stopped at. Without it, "it crashed" is the only thing anyone can report, and a
+	# phone has no log file to find.
+	if FileAccess.file_exists("user://diag.txt"):
+		var report := FileAccess.get_file_as_string("user://diag.txt")
+		if report != "":
+			var small := text(box, report, 17)
+			small.add_theme_color_override("font_color", Color(0.72, 0.78, 0.9))
+			button(box, "Copy this report", func() -> void: DisplayServer.clipboard_set(report))
 	button(box, "Continue in Safe mode (recommended)", start.bind(true))
 	button(box, "Try normal mode anyway", start.bind(false))
 	button(box, "Erase save data (fixes a stuck game)", erase)
