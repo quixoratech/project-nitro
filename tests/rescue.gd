@@ -69,7 +69,37 @@ func _physics_process(_d: float) -> bool:
 	if stage == 2 and f - t0 > 560:
 		print("rescue released: rescue=%s scale=%.2f" % [m.rescue, m.get_viewport().scaling_3d_scale])
 		if m.rescue: fail("9 seconds at 60 fps did not clear the rescue floor")
-		print("pixel and rescue checks done, failures: %d" % fails)
+		# The preset is the player's decision. At 20 fps with resolution still to give,
+		# the governor must spend resolution and leave the preset alone.
+		m.data.quality = 3
+		m.data.ceiling = 3
+		m.apply_quality()
+		m.scale_changes = 999        # the governor's ration is spent: nothing else moves
+		m.fps_override = 20.0
+		m.quality_before = int(m.data.quality)
+		t0 = f
+		stage = 3
+		return false
+
+	if stage == 3 and f - t0 > 210:
+		print("20 fps with room in the budget: preset %d -> %d, scale %.2f" % [int(m.quality_before), int(m.data.quality), m.get_viewport().scaling_3d_scale])
+		if int(m.data.quality) != int(m.quality_before):
+			fail("the preset was lowered from %d to %d while the resolution still had room" % [int(m.quality_before), int(m.data.quality)])
+		# ...and once the resolution really is at its floor, it may.
+		m.get_viewport().scaling_3d_scale = 0.35
+		m.scale_changes = 0
+		t0 = f
+		stage = 4
+		return false
+
+	if stage == 4 and f - t0 > 210:
+		print("20 fps at the resolution floor: preset %d" % int(m.data.quality))
+		if int(m.data.quality) >= int(m.quality_before):
+			fail("the preset was not lowered at 20 fps with the resolution already at 0.35")
+		var report: String = m.device_report()
+		if not report.contains("gpu:") or not report.contains("preset:"):
+			fail("the device report is missing its gpu or preset line")
+		print("pixel, rescue and preset checks done, failures: %d" % fails)
 		quit(1 if fails > 0 else 0)
 		return true
 	return false

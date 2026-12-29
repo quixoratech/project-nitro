@@ -28,9 +28,10 @@ const SAVE := "user://save.json"
 const SAVE_BAK := "user://save.bak"
 const SAVE_TMP := "user://save.tmp"
 const SAVE_VERSION := 3
-const VER := "1.10"
+const VER := "1.11"
 const STAGE := "user://stage.txt"
 const SAFE_FILE := "user://safe.txt"
+const DIAG := "user://diag.txt"
 var data := {}
 var confirm_reset := false
 # True while a sub-screen (settings, garage, world map) is open, so the system back
@@ -100,10 +101,23 @@ var recover_t := 0.0
 var proven := false
 var proven_t := 0.0
 var glow_failed := false
+# Render-scale changes reallocate the 3D framebuffer. On a handful of mobile drivers
+# that reallocation is the one operation that can take the process down, so the
+# governor is rationed: one change every SCALE_RATE seconds at most, and a hard cap per
+# race. fail_scale remembers the scale that was too expensive, so a device cannot climb
+# back into it and oscillate forever.
+const SCALE_RATE := 2.5
+const SCALE_MAX_CHANGES := 10
+var scale_t := 0.0
+var scale_changes := 0
+var fail_scale := 1.0
 # A seam for the tests: a headless runner cannot really run at four frames a second,
 # and the rescue path is the one thing that has to be known to work on a device that
 # does.
 var fps_override := 0.0
+# Read by tests/rescue.gd to check that a slow device loses resolution before it loses
+# the preset the player picked.
+var quality_before := 0
 
 func measured_fps() -> float:
 	return fps_override if fps_override > 0.0 else Engine.get_frames_per_second()
@@ -147,6 +161,30 @@ func mark(s: String) -> void:
 	if f: f.store_string(s)
 var time := 0.0
 
+# Everything about this device that decides whether the game will run, in one string.
+# It is written to user://diag.txt before the world is built, so if the game dies on the
+# way in, boot.gd can show it on the recovery screen instead of leaving the player with
+# a blank window and nothing to report.
+func device_report() -> String:
+	var vp := get_viewport()
+	var lines := PackedStringArray()
+	lines.append("Project Nitro %s (save %d)" % [VER, SAVE_VERSION])
+	lines.append("device: %s %s" % [OS.get_name(), OS.get_version()])
+	lines.append("model: %s" % OS.get_model_name())
+	lines.append("cpu: %d cores, %.1f GB" % [OS.get_processor_count(), OS.get_memory_info().physical / 1e9])
+	lines.append("gpu: %s (%s), %s" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_vendor(), RenderingServer.get_video_adapter_api_version()])
+	lines.append("renderer: %s, mobile=%s weak=%s safe=%s" % [RenderingServer.get_current_rendering_method(), mobile, weak, safe])
+	lines.append("screen: %dx%d, window %dx%d, scale %.2f of %.2f" % [int(vp.get_visible_rect().size.x), int(vp.get_visible_rect().size.y), int(get_window().size.x), int(get_window().size.y), vp.scaling_3d_scale, scale_ceiling])
+	lines.append("preset: %s (%d), ceiling %d, proven=%s glow_failed=%s rescue=%s" % [PRESETS[clampi(int(data.quality), 0, 3)], int(data.quality), int(data.ceiling), proven, glow_failed, rescue])
+	lines.append("last stage: %s" % stage)
+	return "\n".join(lines)
+
+func write_diag() -> void:
+	var f := FileAccess.open(DIAG, FileAccess.WRITE)
+	if f:
+		f.store_string(device_report())
+		f = null
+
 func _ready() -> void:
 	last_stage = FileAccess.get_file_as_string(STAGE) if FileAccess.file_exists(STAGE) else ""
 	# Actions are declared in project.godot; only add default keys while they are empty
@@ -160,6 +198,15 @@ func _ready() -> void:
 			InputMap.action_add_event(a, e)
 	load_save()
 	safe = FileAccess.file_exists(SAFE_FILE) and FileAccess.get_file_as_string(SAFE_FILE) == "1"
+	# A phone that is drawing with a CPU rasteriser is the one case worth detecting
+	# before anything is built: every frame of the real game will be single digits, and
+	# the rescue floor would get there in twenty seconds of a frozen screen. SwiftShader
+	# and llvmpipe are what an Android build falls back to when it cannot get a GLES
+	# context at all.
+	var gpu := (RenderingServer.get_video_adapter_name() + " " + RenderingServer.get_video_adapter_vendor()).to_lower()
+	if gpu.contains("swiftshader") or gpu.contains("llvmpipe") or gpu.contains("softpipe") or gpu.contains("software"):
+		safe = true
+	write_diag()
 	# A phone starts at Low and is raised by the frame-rate check below if it can
 	# take it. Handing a phone a preset by its RAM was a guess that crashed one.
 	if data.quality < 0: data.quality = 1
@@ -282,6 +329,7 @@ func _ready() -> void:
 	mark("drawing first frame")
 	for n in 30: await get_tree().process_frame
 	if stage == "drawing first frame":
+		write_diag()
 		mark("menu ok")
 		# Safe mode is a recovery, not a setting. Reaching the menu proves the app can
 		# start, so the next launch goes back to normal by itself; if that launch is
@@ -701,6 +749,10 @@ func settings() -> void:
 	row(box, "Weather", row_text("Weather"), func(d: int): set_opt("weather", cyc(clampi(int(data.weather), 0, 2), d, WEATHER.size())))
 	row(box, "Time of day", row_text("Time of day"), func(d: int): set_opt("tod", cyc(clampi(int(data.tod), 0, 2), d, TIMES.size())))
 	row(box, "Rivals", row_text("Rivals"), func(d: int): set_opt("level", cyc(clampi(int(data.level), 0, 2), d, LEVELS.size())))
+	head(box, "THIS DEVICE")
+	row(box, "Graphics budget", "%.0f%% of the screen" % (get_viewport().scaling_3d_scale * 100.0), func(_d: int): show_diag())
+	var copy := button(box, "Copy device report", copy_diag)
+	copy.custom_minimum_size = Vector2(460, 74)
 	head(box, "AUDIO")
 	slider(box, "Steering", "sens")
 	slider(box, "Sound", "sfx")
@@ -763,6 +815,34 @@ func teardown() -> void:
 	cars = []
 	player = null
 	ghost.hide()
+
+# The report on screen. A phone has no log and no file manager, and "it crashed" is not
+# something anyone can act on; this is the sentence to send instead.
+func show_diag() -> void:
+	var g := screen("Device report. Copy it and send it if something goes wrong.")
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var card := Clay.Card.new()
+	card.tint = Clay.CARD
+	card.position = Vector2(40, 170)
+	card.size = Vector2(vs.x - 80.0, vs.y - 250.0)
+	ui.add_child(card)
+	var sc := ScrollContainer.new()
+	sc.position = card.position + Vector2(24, 18)
+	sc.size = card.size - Vector2(48, 34)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ui.add_child(sc)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(box)
+	var l := label(box, device_report(), 22)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(sc.size.x - 24.0, 0)
+	button(box, "Copy to clipboard", copy_diag)
+	back_button()
+
+func copy_diag() -> void:
+	DisplayServer.clipboard_set(device_report())
+	print(device_report())
 
 func reset_profile() -> void:
 	for path in [SAVE, SAVE_BAK, SAVE_TMP, GHOST, STAGE]:
@@ -1071,6 +1151,13 @@ func cycle_cam() -> void:
 
 func start() -> void:
 	mark("race start")
+	# A new race gets a new measurement: the changes spent in the last one do not count,
+	# and neither does the scale that failed there.
+	scale_changes = 0
+	fail_scale = 1.0
+	scale_t = 0.0
+	slow = 0.0
+	res_up = 0.0
 	clear_ui()
 	teardown()
 	cars = []
@@ -1327,12 +1414,17 @@ func _physics_process(dt: float) -> void:
 			tune_frames = 0
 			var q: int = clampi(int(data.quality), 0, PRESETS.size() - 1)
 			var cap: int = clampi(int(data.ceiling), 0, PRESETS.size() - 1)
-			if avg < 24.0 and q > 0:
+			# The preset is the player's decision — choosing Ultra and being handed High
+			# is the thing they complained about. Resolution absorbs a slow device first;
+			# the preset only gives way once the resolution is already at its floor and
+			# the game is still unplayable.
+			var floor_scale: bool = get_viewport().scaling_3d_scale <= 0.36
+			if avg < 24.0 and q > 0 and floor_scale:
 				data.quality = q - 1
 				save()
 				apply_quality()
 				print("quality %d -> %d at %.0f fps" % [q, data.quality, avg])
-			elif avg > 55.0 and q < cap:
+			elif avg > 57.0 and q < cap and get_viewport().scaling_3d_scale >= scale_ceiling * 0.98:
 				data.quality = q + 1
 				save()
 				apply_quality()
@@ -1345,27 +1437,38 @@ func _physics_process(dt: float) -> void:
 	if time > 1.5:
 		var vps := get_viewport()
 		var terrible: bool = fps < 15.0
+		var now := Time.get_ticks_msec() / 1000.0
 		slow = slow + dt if fps < 26.0 else maxf(0.0, slow - dt * 0.5)
-		if slow > (0.6 if terrible else 1.5):
+		# Everything below moves the render scale, and moving it is a framebuffer
+		# reallocation. One every SCALE_RATE seconds, at most SCALE_MAX_CHANGES in a race.
+		var can_move: bool = now - scale_t > SCALE_RATE and scale_changes < SCALE_MAX_CHANGES
+		if can_move and slow > (0.6 if terrible else 1.5):
 			slow = 0.0
-			# Big steps, and the effects that cost the most fill rate go first. A game
-			# that runs at 20 frames and looks expensive is worse than one that runs at
-			# 40 and looks plain, and a phone that stalls completely is worse than both.
-			vps.scaling_3d_scale = maxf(0.35, vps.scaling_3d_scale - (0.12 if terrible else 0.08))
+			scale_t = now
+			scale_changes += 1
+			# The scale that just failed is remembered: climbing straight back into it
+			# is what made the old governor breathe in and out every few seconds.
+			fail_scale = maxf(0.36, vps.scaling_3d_scale - 0.01)
+			vps.scaling_3d_scale = maxf(0.35, vps.scaling_3d_scale - (0.12 if terrible else 0.06))
+			# Bloom and grading go first, because they are a chain of full-screen passes
+			# and the least missed at a small render scale. Shadows are not a switch: the
+			# distance they cover shrinks instead, so the car still has one.
 			if vps.scaling_3d_scale <= 0.6:
 				env.glow_enabled = false
 				env.adjustment_enabled = false
 			if vps.scaling_3d_scale <= 0.5:
-				sun.shadow_enabled = false
-				world.grass_want = false
-				if world.has_node("grass"): world.get_node("grass").visible = false
-		elif fps > 48.0 and vps.scaling_3d_scale < scale_ceiling:
-			# Give the resolution back when the frame budget has room. Without this
-			# one bad moment early in a race left the game permanently soft.
+				sun.directional_shadow_max_distance = minf(sun.directional_shadow_max_distance, 55.0)
+		elif can_move and fps > 56.0 and vps.scaling_3d_scale < minf(scale_ceiling, fail_scale):
+			# Give the resolution back when the frame budget has room, but never past
+			# the scale that already failed. Without this one bad moment early in a race
+			# left the game permanently soft.
 			res_up += dt
-			if res_up > 2.5:
+			if res_up > 3.0:
 				res_up = 0.0
-				vps.scaling_3d_scale = minf(scale_ceiling, vps.scaling_3d_scale + 0.05)
+				scale_t = now
+				scale_changes += 1
+				vps.scaling_3d_scale = minf(minf(scale_ceiling, fail_scale), vps.scaling_3d_scale + 0.05)
+				sun.directional_shadow_max_distance = [40.0, 65.0, 100.0, 150.0][clampi(int(data.quality), 0, 3)]
 		else:
 			res_up = 0.0
 		# Rescue. Everything above walks down a ladder, one step every second or so,
@@ -1389,6 +1492,8 @@ func _physics_process(dt: float) -> void:
 			if proven:
 				proven = false
 				glow_failed = true
+			scale_t = Time.get_ticks_msec() / 1000.0
+			scale_changes = 0
 			apply_quality()
 			print("rescue: %.0f fps, going to the floor" % fps)
 		elif rescue:
@@ -1396,6 +1501,9 @@ func _physics_process(dt: float) -> void:
 			if recover_t > 8.0:
 				rescue = false
 				recover_t = 0.0
+				scale_t = Time.get_ticks_msec() / 1000.0
+				scale_changes = 0
+				fail_scale = 1.0
 				apply_quality()
 				print("rescue cleared at %.0f fps" % fps)
 		# Quality the device has proved it can afford. Ten seconds above 55 fps at High

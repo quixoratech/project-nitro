@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.11
+
+**A crash is a bug, and Ultra is the player's choice.**
+
+**Render-scale changes are rationed.** Moving `scaling_3d_scale` reallocates the 3D
+framebuffer, and on a section of mobile drivers that reallocation is the one operation
+that can take the process down. 1.10's governor could move it every second or so, in
+both directions, for a whole race — a crash timer, not a governor. It now moves at most
+once every 2.5 seconds, at most ten times a race, and it remembers the scale that just
+failed (`fail_scale`) so it cannot climb back into it and breathe in and out forever.
+A new race starts with a fresh budget.
+
+**The preset is the player's decision.** Choosing Ultra and being handed High three
+seconds later is what "Ultra does not work on my phone" actually means. Resolution now
+absorbs a slow device first; the preset only steps down once the render scale is already
+at its floor (0.36) and the game is still under 24 fps. It steps back up only when the
+device is at the top of its budget and comfortably above 57 fps.
+
+**Shadows are not switched off to buy frames.** The governor used to disable the sun and
+hide the grass at a low scale. It now shortens the shadow distance to 55 m instead, so the
+car still casts one, and it gives the distance back when the resolution recovers.
+
+**A software renderer is detected at boot.** SwiftShader and llvmpipe are what an Android
+build falls back to when it cannot get a GLES context; every frame of the real game will
+be single digits. That device now starts in safe mode instead of spending twenty seconds
+finding out.
+
+**When it does go wrong, there is something to send.** `device_report()` — version,
+device model, cores, RAM, GPU name and vendor and API, renderer, `mobile`/`weak`/`safe`,
+screen and window size, render scale, preset, whether bloom was proven or failed, and the
+last build stage — is written to `user://diag.txt` before the world is built. The
+crash-recovery screen shows it with a "Copy this report" button, and Settings has the same
+screen under "This device". A phone has no log file; this is the sentence to send instead
+of "it crashed".
+
 ## 1.10
 
 **The frame rate collapse.** A 12 GB Snapdragon reported one to four frames a second at

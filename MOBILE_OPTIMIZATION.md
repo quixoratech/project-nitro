@@ -221,3 +221,35 @@ stubs the frame rate to prove both directions.
 **What was not the problem.** Draw calls, materials and nodes are at their 1.8 values
 (382 items, 59 materials, 1219 nodes) and did not regress; the frame rate collapse came
 from the four things above, not from the world getting bigger.
+
+## 1.11: the two rules the governor was breaking
+
+**A crash is not a performance setting.** `scaling_3d_scale` reallocates the 3D
+framebuffer; on some mobile drivers doing that repeatedly is the one thing that kills the
+process. The governor is now rationed — one change every 2.5 s, ten a race — and it
+remembers what failed:
+
+```
+slow > fuse  ->  fail_scale = scale - 0.01;  scale -= step     (never below 0.35)
+fps > 56 and scale < min(ceiling, fail_scale) -> scale += 0.05
+```
+
+**Ultra means Ultra.** The preset is not a performance dial the game may overrule while
+there is resolution left to give. Order of sacrifice:
+
+1. render scale, down to 0.35;
+2. shadow distance, down to 55 m;
+3. bloom and grading off below a 0.6 scale;
+4. the preset itself — only at 0.35 and still under 24 fps;
+5. the rescue floor — only under 12 fps for 1.5 s, i.e. a device that is failing.
+
+## Ultra on a phone at 60
+
+There is no setting in this codebase that makes 1440p, bloom, four shadow cascades and
+60 fps happen on a 2 GB GPU at the same time, and no amount of tuning will invent one.
+What the game does instead, in order, is: give the phone a pixel budget sized for a
+six-inch screen (0.58–0.92 scale depending on the panel), keep every effect on, and spend
+resolution — not features — to hold the frame rate. A phone that lands at 60 does it with
+Ultra's effects at a reduced scale; a phone that cannot gets a smaller scale, then a
+shorter shadow, then High, in that order, and never drops a feature without the frame
+rate having already lost the argument.

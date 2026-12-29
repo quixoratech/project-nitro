@@ -74,3 +74,14 @@ this is enough on a 2 GB phone is unknown until it is installed on one.
 What it does not cover: whether this fixes the 1-4 fps report. The `SubViewport` left
 updating and the three 1.9 experiments are the only explanations available from the code,
 and no phone here can confirm which of them was responsible.
+## Version 1.11
+`tests/rescue.gd` gained two stages: at 20 fps with resolution still to give, the preset
+must not move (the governor's ration is spent with `scale_changes = 999`, so any change
+would have to come from the tuner); at 20 fps with the scale pinned to 0.35 it must move.
+The device report is checked for its `gpu:` and `preset:` lines.
+
+Still not covered, and still the reason the 1–4 fps report is a hypothesis rather than a
+diagnosis: no phone, no GPU, no driver. The crash itself — whatever Android said — is not
+reproducible here either; 1.11 removes the two things in this codebase that can plausibly
+crash a mobile GLES driver (framebuffer reallocations in a loop, and bloom on a device
+that has not proved it can draw it) and adds the report that will name the next one.
