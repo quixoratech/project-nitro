@@ -253,3 +253,20 @@ resolution — not features — to hold the frame rate. A phone that lands at 60
 Ultra's effects at a reduced scale; a phone that cannot gets a smaller scale, then a
 shorter shadow, then High, in that order, and never drops a feature without the frame
 rate having already lost the argument.
+
+## 1.12: race start
+
+The frame a race begins is the only frame in the game that creates cars, lights, a
+cubemap, a HUD, eight touch pads and applies the whole quality block at once. Two of
+those were avoidable:
+
+- **The reflection probe bake** (`UPDATE_ONCE`, six faces of the valley) moved out of the
+  race-start frame into the countdown, and out of the game entirely on a phone that has
+  not proved 55 fps.
+- **`apply_quality()`** rewrote the 3D scale and reallocated the shadow atlas on every
+  call even when nothing had changed. It is called at race start, so both happened there.
+  Both now compare before writing.
+
+`mark("race: cars")`, `"race: effects"`, `"race: hud"`, `"race: pads"` are written to
+`user://diag.txt`, so a race-start crash reports which step it died on instead of "while
+loading".
